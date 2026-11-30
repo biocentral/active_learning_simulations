@@ -1,4 +1,4 @@
-# Grid of simulation_2026-11-05_results. Fields: biocentral_al_sim.settings.EngineeringGrid
+# Engineering grid, as run for simulation_2026-11-05_results. Fields: biocentral_al_sim.settings.EngineeringGrid
 datasets:
   - combingym_sacas9    #   1_296 variants
   - combingym_mtagbfp2  #   8_192 variants
@@ -7,7 +7,11 @@ datasets:
   - combingym_creilov   # 165_428 variants
   - flip2_trpb          # 159_129 variants once restricted
   - flip2_nucb          #   2_088 variants once restricted
-throughputs: [low, high]
+throughputs:
+  # "low"
+  - {n_start: 10, n_suggestions_per_round: 5, n_rounds: 8}
+  # "high"
+  - {n_start: 96, n_suggestions_per_round: 48, n_rounds: 8}
 n_replicates: 3
 delta_embeddings: [false, true]
 generate_candidates: [false, true]

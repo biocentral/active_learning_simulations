@@ -18,7 +18,6 @@ from biocentral_al_sim.settings import CampaignSettings
 logger = logging.getLogger("smoke_test_engineering")
 
 SMOKE = CampaignSettings(
-    short_name="smoke",
     n_start=10,
     n_suggestions_per_iteration=5,
     n_iterations=2,

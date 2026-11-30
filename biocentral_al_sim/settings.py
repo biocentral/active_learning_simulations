@@ -2,7 +2,6 @@ from __future__ import annotations
 
 import hashlib
 from pathlib import Path
-from typing import Literal
 
 import yaml
 from biocentral_api import ActiveLearningOptimizationMode, SequenceData
@@ -21,9 +20,6 @@ class CampaignSettings(BaseModel):
 
     model_config = ConfigDict(frozen=True)
 
-    short_name: str = Field(
-        description="Tag identifying the regime, used in file names"
-    )
     n_start: int = Field(description="Starting set size, including wildtype / parent")
     n_suggestions_per_iteration: int = Field(description="Variants measured per round")
     n_iterations: int = Field(default=8, description="Rounds a campaign is allowed")
@@ -49,6 +45,13 @@ class CampaignSettings(BaseModel):
         default=None,
         description="Stop after this many consecutive rounds without a hit.",
     )
+
+    @property
+    def regime(self) -> str:
+        """Label of the budget: starting set + rounds × variants per round."""
+        return (
+            f"{self.n_start} + {self.n_iterations} × {self.n_suggestions_per_iteration}"
+        )
 
     @property
     def max_labels_budget(self) -> int:
@@ -90,18 +93,18 @@ class EngineeringCampaignSettings(CampaignSettings):
     )
 
 
-LOW_THROUGHPUT = CampaignSettings(
-    short_name="low", n_start=10, n_suggestions_per_iteration=5
-)
-HIGH_THROUGHPUT = CampaignSettings(
-    short_name="high", n_start=96, n_suggestions_per_iteration=48
-)
-THROUGHPUTS = {
-    settings.short_name: settings for settings in (LOW_THROUGHPUT, HIGH_THROUGHPUT)
-}
+class Throughput(BaseModel):
+    """A campaign's budget: starting set + rounds × variants measured per round."""
 
-# Default for callers that do not choose a regime
-CAMPAIGN_SETTINGS = LOW_THROUGHPUT
+    model_config = ConfigDict(extra="forbid")
+
+    n_start: int = Field(
+        ge=1, description="Initial budget: starting set size, wild type included"
+    )
+    n_suggestions_per_round: int = Field(
+        ge=1, description="Budget per round: variants measured each round"
+    )
+    n_rounds: int = Field(ge=1, description="Number of rounds")
 
 
 class EngineeringGrid(BaseModel):
@@ -113,9 +116,7 @@ class EngineeringGrid(BaseModel):
     datasets: list[ALSimulatorDataset] = Field(
         min_length=1, description="Engineering datasets, by enum name"
     )
-    throughputs: list[Literal["low", "high"]] = Field(
-        default=[*THROUGHPUTS], min_length=1, description="Keys of THROUGHPUTS"
-    )
+    throughputs: list[Throughput] = Field(min_length=1, description="Budgets to run")
     redraw_start_set: bool = Field(
         default=True,
         description="Draw a fresh starting set per replicate. False shares one across "
@@ -182,7 +183,7 @@ class ActiveLearningFixedBaseConfig(BaseModel):
     # Split config (see splits). FULL_POOL is the identity split and changes nothing.
     split_id: ALSimulatorSplit = ALSimulatorSplit.FULL_POOL
     start_ids: list[str] | None = None
-    settings: CampaignSettings = CAMPAIGN_SETTINGS
+    settings: CampaignSettings
 
     # Campaign config
     optimization_mode: ActiveLearningOptimizationMode
