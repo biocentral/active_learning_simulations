@@ -115,6 +115,17 @@ class Throughput(BaseModel):
         description="Stop after this many consecutive rounds without a hit",
     )
 
+    def campaign_settings(self, **fields) -> CampaignSettings:
+        """Campaign settings with this budget, plus `fields`."""
+        return CampaignSettings(
+            n_start=self.n_start,
+            n_suggestions_per_iteration=self.n_suggestions_per_round,
+            n_iterations=self.n_rounds,
+            stop_at_n_hits=self.stop_at_n_hits,
+            stop_after_failed_rounds=self.stop_after_failed_rounds,
+            **fields,
+        )
+
 
 class EngineeringGrid(BaseModel):
     """Engineering experiment grid: every combination of throughput, delta embeddings and
@@ -164,13 +175,38 @@ class EngineeringGrid(BaseModel):
     @field_validator("datasets", mode="before")
     @classmethod
     def _datasets_by_name(cls, names: list[str]) -> list[ALSimulatorDataset]:
-        valid = {
-            dataset.name.lower(): dataset
-            for dataset in ALSimulatorDataset.engineering()
-        }
-        if unknown := [name for name in names if str(name).lower() not in valid]:
-            raise ValueError(f"unknown datasets {unknown}, choose from {[*valid]}")
-        return [valid[str(name).lower()] for name in names]
+        return _datasets_by_name(names, ALSimulatorDataset.engineering())
+
+
+class ScreeningGrid(BaseModel):
+    """Screening experiment grid: every throughput, run on each dataset."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    datasets: list[ALSimulatorDataset] = Field(
+        min_length=1, description="Screening datasets, by enum name"
+    )
+    throughputs: list[Throughput] = Field(min_length=1, description="Budgets to run")
+    n_replicates: int | None = Field(
+        default=None,
+        description="Seeded repeats per experiment. "
+        "Increasing it on a saved experiment runs only the missing replicates.",
+    )
+
+    @field_validator("datasets", mode="before")
+    @classmethod
+    def _datasets_by_name(cls, names: list[str]) -> list[ALSimulatorDataset]:
+        return _datasets_by_name(names, ALSimulatorDataset.screening())
+
+
+def _datasets_by_name(
+    names: list[str], choices: list[ALSimulatorDataset]
+) -> list[ALSimulatorDataset]:
+    """Map case-insensitive enum names to datasets, allowing only `choices`."""
+    valid = {dataset.name.lower(): dataset for dataset in choices}
+    if unknown := [name for name in names if str(name).lower() not in valid]:
+        raise ValueError(f"unknown datasets {unknown}, choose from {[*valid]}")
+    return [valid[str(name).lower()] for name in names]
 
 
 def load_grid[GridT: BaseModel](path: Path, grid_cls: type[GridT]) -> GridT:

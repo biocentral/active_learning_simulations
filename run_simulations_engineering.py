@@ -230,11 +230,31 @@ def run_experiment(
 
 
 def git_commit(repo: Path) -> str:
-    """Full hash of `repo`'s HEAD, suffixed `-dirty` for uncommitted changes."""
+    """Full hash of the commit checked out in `repo`, plus `-dirty` if tracked files
+    have uncommitted changes."""
     describe = ["describe", "--always", "--dirty", "--abbrev=40", "--exclude=*"]
     return subprocess.run(
         ["git", "-C", str(repo), *describe], capture_output=True, text=True, check=True
     ).stdout.strip()
+
+
+def get_current_commits() -> dict[str, str | None]:
+    """Get commits of the code running the simulations.
+
+    `active_learning` is this repo's checkout, `server` the commit the server's
+    Docker image was built from (as its `/health` endpoint reports it).
+    """
+    server_url = next(
+        url for url, healthy, _ in biocentral_api().get_health_status() if healthy
+    )
+    with urlopen(f"{server_url}/health") as response:
+        server_commit = json.load(response).get("commit")
+    commits = {
+        "active_learning": git_commit(Path(__file__).parent),
+        "server": server_commit,
+    }
+    logger.info("Commits: %s", commits)
+    return commits
 
 
 SHORT_EMBEDDER = {
@@ -345,16 +365,7 @@ def main(
         return result_file_name(dataset_id, embedder_name, model_type, settings)
 
     # The health check also warms the cached client before any worker starts
-    server_url = next(
-        url for url, healthy, _ in biocentral_api().get_health_status() if healthy
-    )
-    with urlopen(f"{server_url}/health") as response:
-        server_commit = json.load(response).get("commit")
-    commits = {
-        "active_learning": git_commit(Path(__file__).parent),
-        "server": server_commit,
-    }
-    logger.info("Commits: %s", commits)
+    commits = get_current_commits()
 
     with _progress() as progress:
         regimes = ", ".join(dict.fromkeys(settings.regime for settings in settings))
@@ -438,14 +449,8 @@ if __name__ == "__main__":
     )
     variants = [
         engineering_settings(
-            CampaignSettings(
-                n_start=throughput.n_start,
-                n_suggestions_per_iteration=throughput.n_suggestions_per_round,
-                n_iterations=throughput.n_rounds,
-                stop_at_n_hits=throughput.stop_at_n_hits,
-                stop_after_failed_rounds=throughput.stop_after_failed_rounds,
-                redraw_start_set=grid.redraw_start_set,
-                **replicates,
+            throughput.campaign_settings(
+                redraw_start_set=grid.redraw_start_set, **replicates
             ),
             delta,
             generated,
