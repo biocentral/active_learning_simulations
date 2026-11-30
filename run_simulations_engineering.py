@@ -442,6 +442,8 @@ if __name__ == "__main__":
                 n_start=throughput.n_start,
                 n_suggestions_per_iteration=throughput.n_suggestions_per_round,
                 n_iterations=throughput.n_rounds,
+                stop_at_n_hits=throughput.stop_at_n_hits,
+                stop_after_failed_rounds=throughput.stop_after_failed_rounds,
                 redraw_start_set=grid.redraw_start_set,
                 **replicates,
             ),

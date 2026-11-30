@@ -94,7 +94,8 @@ class EngineeringCampaignSettings(CampaignSettings):
 
 
 class Throughput(BaseModel):
-    """A campaign's budget: starting set + rounds × variants measured per round."""
+    """A campaign's budget: starting set + rounds × variants measured per round, with
+    optional early stops."""
 
     model_config = ConfigDict(extra="forbid")
 
@@ -105,6 +106,14 @@ class Throughput(BaseModel):
         ge=1, description="Budget per round: variants measured each round"
     )
     n_rounds: int = Field(ge=1, description="Number of rounds")
+    stop_at_n_hits: int | None = Field(
+        default=None, ge=1, description="Stop once this many hits are found"
+    )
+    stop_after_failed_rounds: int | None = Field(
+        default=None,
+        ge=1,
+        description="Stop after this many consecutive rounds without a hit",
+    )
 
 
 class EngineeringGrid(BaseModel):
