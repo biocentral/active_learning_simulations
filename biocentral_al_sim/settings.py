@@ -1,9 +1,12 @@
 from __future__ import annotations
 
 import hashlib
+from pathlib import Path
+from typing import Literal
 
+import yaml
 from biocentral_api import ActiveLearningOptimizationMode, SequenceData
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from .datasets import ALSimulatorDataset
 from .splits import DEFAULT_SEED, ALSimulatorSplit
@@ -99,6 +102,70 @@ THROUGHPUTS = {
 
 # Default for callers that do not choose a regime
 CAMPAIGN_SETTINGS = LOW_THROUGHPUT
+
+
+class EngineeringGrid(BaseModel):
+    """Engineering experiment grid: every combination of throughput, delta embeddings and
+    candidate source, run on each dataset."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    datasets: list[ALSimulatorDataset] = Field(
+        min_length=1, description="Engineering datasets, by enum name"
+    )
+    throughputs: list[Literal["low", "high"]] = Field(
+        default=[*THROUGHPUTS], min_length=1, description="Keys of THROUGHPUTS"
+    )
+    redraw_start_set: bool = Field(
+        default=True,
+        description="Draw a fresh starting set per replicate. False shares one across "
+        "replicates.",
+    )
+    n_replicates: int | None = Field(
+        default=None,
+        description="Seeded repeats per experiment. "
+        "Increasing it on a saved experiment runs only the missing replicates.",
+    )
+    delta_embeddings: list[bool] = Field(
+        default=[False],
+        min_length=1,
+        description="Subtract the wildtype embedding from each variant embedding. "
+        "Skipped for baseline embedders, which the server rejects.",
+    )
+    generate_candidates: list[bool] = Field(
+        default=[False],
+        min_length=1,
+        description="False draws candidates from the landscape at random, True "
+        "mutates variants already measured",
+    )
+    n_substitutions: int = Field(
+        default=1,
+        ge=1,
+        description="Number of substitutions to add to measured sequences each round",
+    )
+    jobs: int = Field(
+        default=1,
+        ge=1,
+        description="Experiments run concurrently. Needs enough biocentral-worker "
+        "replicas to avoid waiting and SERVER_DEBUG set on the server to avoid "
+        "throttling.",
+    )
+
+    @field_validator("datasets", mode="before")
+    @classmethod
+    def _datasets_by_name(cls, names: list[str]) -> list[ALSimulatorDataset]:
+        valid = {
+            dataset.name.lower(): dataset
+            for dataset in ALSimulatorDataset.engineering()
+        }
+        if unknown := [name for name in names if str(name).lower() not in valid]:
+            raise ValueError(f"unknown datasets {unknown}, choose from {[*valid]}")
+        return [valid[str(name).lower()] for name in names]
+
+
+def load_grid[GridT: BaseModel](path: Path, grid_cls: type[GridT]) -> GridT:
+    """Validate the YAML file at `path` as a `grid_cls`."""
+    return grid_cls.model_validate(yaml.safe_load(path.read_text()))
 
 
 class ActiveLearningFixedBaseConfig(BaseModel):
