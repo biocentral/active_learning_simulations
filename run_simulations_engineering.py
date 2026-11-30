@@ -1,6 +1,7 @@
 """Runs engineering experiments
 
-TODO if this blows up more, use a proper configuration management tool for this
+Usage: uv run python run_simulations_engineering.py configs/engineering.yaml
+(fields: biocentral_al_sim.settings.EngineeringGrid)
 
 Throughput regimes:
   - low   10 starting variants, 8 rounds of 5 measured variants each  ->  40 measured
@@ -9,7 +10,7 @@ Throughput regimes:
 Starting variants always contain WT plus randomly drawn variants
 
 Mutation generation per default is random sampling from the annotated landscape.
---candidate-source uses proper mutation generation (restricted to annotated variants).
+`generate_candidates` uses proper mutation generation (restricted to annotated variants).
 
 Result JSON filenames are named by throughput tag + CampaignSettings fingerprint
 """
@@ -51,6 +52,8 @@ from biocentral_al_sim.settings import (
     ActiveLearningFixedBaseConfig,
     CampaignSettings,
     EngineeringCampaignSettings,
+    EngineeringGrid,
+    load_grid,
 )
 from biocentral_al_sim.simulators import (
     ActiveLearningEngineeringSimulator,
@@ -67,16 +70,6 @@ from biocentral_al_sim.splits import (
 )
 
 logger = logging.getLogger("run_simulations_engineering")
-
-DATASET_CHOICES = {
-    "SACAS9": ALSimulatorDataset.COMBINGYM_SACAS9,  #   1_296 variants, MAXIMIZE
-    "MTAGBFP2": ALSimulatorDataset.COMBINGYM_MTAGBFP2,  #   8_192 variants, MAXIMIZE
-    "CR9114": ALSimulatorDataset.COMBINGYM_CR9114,  #  65_094 variants, MAXIMIZE
-    "GB1": ALSimulatorDataset.COMBINGYM_GB1,  # 149_361 variants, MAXIMIZE
-    "CREILOV": ALSimulatorDataset.COMBINGYM_CREILOV,  # 165_428 variants, MAXIMIZE
-    "TRPB": ALSimulatorDataset.FLIP2_TRPB,  # 159_129 variants once restricted
-    "NUCB": ALSimulatorDataset.FLIP2_NUCB,  #   2_088 variants once restricted
-}
 
 EMBEDDERS = [
     CommonEmbedder.ONE_HOT_ENCODING.value,
@@ -435,87 +428,25 @@ def main(
 
 
 if __name__ == "__main__":
-    import argparse
+    import sys
 
     logging.basicConfig(
         level=logging.INFO,
         format="%(message)s",
         handlers=[RichHandler(show_path=False)],
     )
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument(
-        "--throughput", nargs="+", choices=[*THROUGHPUTS], default=[*THROUGHPUTS]
-    )
-    parser.add_argument(
-        "--datasets",
-        nargs="+",
-        choices=[*DATASET_CHOICES],
-        required=True,
-        metavar="NAME",
-        help=f"Datasets to run. Choices: {', '.join(DATASET_CHOICES)}",
-    )
-    parser.add_argument(
-        "--fixed-start-set",
-        action="store_true",
-        help="Share one starting set across replicates instead of redrawing",
-    )
-    parser.add_argument(
-        "--replicates",
-        type=int,
-        default=None,
-        metavar="N",
-        help="Seeded repeats per experiment; default 5. Raising it on a saved "
-        "experiment runs only the missing replicates.",
-    )
-    parser.add_argument(
-        "--delta-embeddings",
-        nargs="+",
-        choices=["off", "on"],
-        default=["off"],
-        help="Subtract the wildtype embedding from each variant embedding. "
-        "Skipped for baseline embedders, which the server rejects.",
-    )
-    parser.add_argument(
-        "--candidate-source",
-        nargs="+",
-        choices=["pool", "generated"],
-        default=["pool"],
-        help="How to generate candidates: 'pool' draws from the landscape at random, "
-        "'generated' mutates variants measured already.",
-    )
-    parser.add_argument(
-        "--n-substitutions",
-        type=int,
-        default=1,
-        metavar="K",
-        help="Number of substitutions to add to measured sequences each round",
-    )
-    parser.add_argument(
-        "--jobs",
-        type=int,
-        default=1,
-        metavar="N",
-        help="Run N experiments concurrently. Needs enough biocentral-worker "
-        "replicas to avoid waiting and SERVER_DEBUG set on the server "
-        "to avoid throttling",
-    )
-    args = parser.parse_args()
-    if args.jobs < 1:
-        parser.error("--jobs must be >= 1")
-    if args.n_substitutions < 1:
-        parser.error("--n-substitutions must be >= 1")
-    overrides: dict[str, object] = {}
-    if args.fixed_start_set:
-        overrides["redraw_start_set"] = False
-    if args.replicates is not None:
-        overrides["n_replicates"] = args.replicates
-    deltas = [value == "on" for value in args.delta_embeddings]
-    sources = [value == "generated" for value in args.candidate_source]
+    if len(sys.argv) != 2:
+        raise SystemExit(f"Usage: {sys.argv[0]} CONFIG.yaml")
+    grid = load_grid(Path(sys.argv[1]), EngineeringGrid)
+    overrides: dict[str, object] = {"redraw_start_set": grid.redraw_start_set}
+    if grid.n_replicates is not None:
+        overrides["n_replicates"] = grid.n_replicates
     variants = [
         engineering_settings(
-            THROUGHPUTS[tag], delta, generated, args.n_substitutions
+            THROUGHPUTS[tag], delta, generated, grid.n_substitutions
         ).model_copy(update=overrides)
-        for tag, delta, generated in product(args.throughput, deltas, sources)
+        for tag, delta, generated in product(
+            grid.throughputs, grid.delta_embeddings, grid.generate_candidates
+        )
     ]
-    chosen = [DATASET_CHOICES[name] for name in args.datasets]
-    raise SystemExit(main(variants, datasets=chosen, jobs=args.jobs))
+    raise SystemExit(main(variants, datasets=grid.datasets, jobs=grid.jobs))
