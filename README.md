@@ -8,8 +8,10 @@ Python 3.12.11 and [uv](https://docs.astral.sh/uv/).
 
 ```bash
 git clone https://github.com/biocentral/biocentral.git ../biocentral && uv sync
-uv run python run_simulations_v1.py       # run the grid, compress reports, project
-uv run streamlit run al_sim_dashboard.py  # explore a compressed run
+uv run python run_simulations_screening.py configs/screening.yaml      # screening grid, projections
+uv run python run_simulations_engineering.py configs/engineering.yaml  # engineering grid
+uv run python -m biocentral_al_sim.compress_reports                    # compress results for the dashboard
+uv run streamlit run al_sim_dashboard.py                               # explore a compressed run
 ```
 
 Embedding, training and simulation run on a **local**
