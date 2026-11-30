@@ -3,16 +3,12 @@
 Usage: uv run python run_simulations_engineering.py configs/engineering.yaml
 (fields: biocentral_al_sim.settings.EngineeringGrid)
 
-Throughput regimes:
-  - low   10 starting variants, 8 rounds of 5 measured variants each  ->  40 measured
-  - high  96 starting variants, 8 rounds of 48 measured variants each -> 384 measured
-
 Starting variants always contain WT plus randomly drawn variants
 
 Mutation generation per default is random sampling from the annotated landscape.
 `generate_candidates` uses proper mutation generation (restricted to annotated variants).
 
-Result JSON filenames are named by throughput tag + CampaignSettings fingerprint
+Result JSON filenames are named by the CampaignSettings fingerprint
 """
 
 import json
@@ -48,7 +44,6 @@ from biocentral_al_sim.results import (
     ActiveLearningMultipleSimulationResult,
 )
 from biocentral_al_sim.settings import (
-    THROUGHPUTS,
     ActiveLearningFixedBaseConfig,
     CampaignSettings,
     EngineeringCampaignSettings,
@@ -154,7 +149,7 @@ def result_file_name(
     )
     return (
         f"al_eng_{dataset_id.name}_{embedder_name.replace('/', '-')}"
-        f"_{model_type.value}_{settings.short_name}{delta}{generated}"
+        f"_{model_type.value}{delta}{generated}"
         f"_{settings.fingerprint()}.json"
     )
 
@@ -264,7 +259,7 @@ def _label(combination: Combination) -> str:
     return (
         f"[cyan]{dataset_id.name.replace('COMBINGYM_', '')}[/]"
         f" [magenta]{SHORT_EMBEDDER.get(embedder_name, embedder_name)}[/]"
-        f" [yellow]{model_type.value}[/] [dim]{settings.short_name}[/]"
+        f" [yellow]{model_type.value}[/] [dim]{settings.regime}[/]"
     )
 
 
@@ -362,7 +357,7 @@ def main(
     logger.info("Commits: %s", commits)
 
     with _progress() as progress:
-        regimes = ", ".join(dict.fromkeys(settings.short_name for settings in settings))
+        regimes = ", ".join(dict.fromkeys(settings.regime for settings in settings))
         overall = progress.add_task(
             f"[bold]grid[/] [dim]{regimes}[/]", total=total, step="", step_started=None
         )
@@ -438,14 +433,23 @@ if __name__ == "__main__":
     if len(sys.argv) != 2:
         raise SystemExit(f"Usage: {sys.argv[0]} CONFIG.yaml")
     grid = load_grid(Path(sys.argv[1]), EngineeringGrid)
-    overrides: dict[str, object] = {"redraw_start_set": grid.redraw_start_set}
-    if grid.n_replicates is not None:
-        overrides["n_replicates"] = grid.n_replicates
+    replicates = (
+        {} if grid.n_replicates is None else {"n_replicates": grid.n_replicates}
+    )
     variants = [
         engineering_settings(
-            THROUGHPUTS[tag], delta, generated, grid.n_substitutions
-        ).model_copy(update=overrides)
-        for tag, delta, generated in product(
+            CampaignSettings(
+                n_start=throughput.n_start,
+                n_suggestions_per_iteration=throughput.n_suggestions_per_round,
+                n_iterations=throughput.n_rounds,
+                redraw_start_set=grid.redraw_start_set,
+                **replicates,
+            ),
+            delta,
+            generated,
+            grid.n_substitutions,
+        )
+        for throughput, delta, generated in product(
             grid.throughputs, grid.delta_embeddings, grid.generate_candidates
         )
     ]
