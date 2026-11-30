@@ -22,12 +22,13 @@ from .results import (
     ActiveLearningScreeningSingleSimulationResult,
     ActiveLearningSingleSimulationResult,
 )
-from .settings import ActiveLearningFixedBaseConfig
+from .settings import ActiveLearningFixedBaseConfig, CampaignSettings
 from .splits import ALSimulatorSplit, design_space
 
 
 def get_simulator(
     dataset_id: ALSimulatorDataset,
+    settings: CampaignSettings,
     split_id: ALSimulatorSplit = ALSimulatorSplit.FULL_POOL,
 ) -> ActiveLearningScreeningSimulator:
     simulation_data = dataset_id.pool()
@@ -43,6 +44,7 @@ def get_simulator(
         simulation_data=simulation_data,
         split_id=split_id,
         start_ids=start_ids,
+        settings=settings,
         optimization_mode=definition.optimization_mode,
         target_lb=definition.target_lb,
         target_ub=definition.target_ub,
@@ -189,7 +191,7 @@ class ActiveLearningSimulator(ABC):
             (
                 (
                     f"{self.base_config.dataset_id.name}/{embedder_name}/{model_type.value}"
-                    f"/{self.base_config.settings.short_name}/seed{seed}"
+                    f"/{self.base_config.settings.regime}/seed{seed}"
                 ),
                 task.timing,
             )
