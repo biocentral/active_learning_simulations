@@ -184,10 +184,6 @@ def _describe_throughput(setup: DashboardCampaignSetup) -> str:
     return shape
 
 
-def _get_arm(exp: DashboardExperimentData) -> tuple:
-    return exp.dataset_id, exp.embedder, exp.model
-
-
 ABLATIONS: dict[str, Callable[[DashboardCampaignSetup], bool]] = {
     "Delta embeddings": lambda setup: setup.use_delta_embeddings,
     "Generated candidates": lambda setup: setup.generate_candidates,
@@ -232,13 +228,11 @@ def _filter_experiments(
         ["Off", "On"],
         horizontal=True,
     )
-    if delta == "Off":
-        return [e for e in experiments if not e.setup.use_delta_embeddings]
-    with_delta = {_get_arm(e) for e in experiments if e.setup.use_delta_embeddings}
+    # The random model has no delta variant and stays in as the baseline
     return [
         e
         for e in experiments
-        if e.setup.use_delta_embeddings or _get_arm(e) not in with_delta
+        if e.setup.use_delta_embeddings == (delta == "On") or e.model == "RANDOM"
     ]
 
 
