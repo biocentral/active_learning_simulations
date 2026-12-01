@@ -38,6 +38,64 @@ _DASHED = alt.StrokeDash(
 _CAP_WIDTH = 10  # about half the bar width
 
 
+def _summarize_replicates(replicates: pl.DataFrame, by: list[str]) -> pl.DataFrame:
+    """Mean and standard error of each group's replicates, and the whisker ends."""
+    return (
+        replicates.group_by(by, maintain_order=True)
+        .agg(
+            mean=pl.col("value").mean(),
+            # A single replicate has no standard error
+            se=(pl.col("value").std() / pl.len().sqrt()).fill_null(0.0),
+        )
+        .with_columns(
+            low=pl.col("mean") - pl.col("se"), high=pl.col("mean") + pl.col("se")
+        )
+    )
+
+
+def _build_bar_layers(
+    means: alt.Chart,
+    replicates: alt.Chart,
+    color: alt.Color,
+    tooltip: list[alt.Tooltip],
+    cap_width: float,
+) -> list[alt.Chart]:
+    """Bars of the means with standard error whiskers, and the replicates as dots, from
+    charts that encode x and xOffset. `tooltip` names a bar's group."""
+    return [
+        means.mark_bar().encode(
+            y=alt.Y("mean:Q", title=None),
+            color=color,
+            tooltip=[
+                *tooltip,
+                alt.Tooltip("mean:Q", title="Mean", format=".3g"),
+                alt.Tooltip("se:Q", title="Standard error", format=".3g"),
+            ],
+        ),
+        # Drawn as a rule and two caps, each offset like the bars
+        means.mark_rule(color="black").encode(
+            y=alt.Y("low:Q", title=None), y2="high:Q"
+        ),
+        means.mark_tick(color="black", size=cap_width, thickness=1.5).encode(y="low:Q"),
+        means.mark_tick(color="black", size=cap_width, thickness=1.5).encode(
+            y="high:Q"
+        ),
+        replicates.mark_circle(color="black", size=20, opacity=0.6).encode(
+            y="value:Q",
+            tooltip=[*tooltip, alt.Tooltip("value:Q", title="Replicate", format=".3g")],
+        ),
+    ]
+
+
+def _build_random_rule(chart: alt.Chart) -> alt.Chart:
+    """The random model as a dashed grey line at `value`, from a chart with a series column."""
+    return chart.mark_rule(color="grey", strokeWidth=2).encode(
+        y="value:Q",
+        strokeDash=_DASHED,
+        tooltip=[alt.Tooltip("value:Q", title="Random model", format=".3g")],
+    )
+
+
 def build_grouped_metric_bars(
     replicates: pl.DataFrame,
     baselines: pl.DataFrame,
@@ -55,17 +113,7 @@ def build_grouped_metric_bars(
         encoder_order: Encoders in x axis order.
         columns: Subplots per row.
     """
-    summary = (
-        replicates.group_by(["metric", "encoder", "model"], maintain_order=True)
-        .agg(
-            mean=pl.col("value").mean(),
-            # A single replicate has no standard error
-            se=(pl.col("value").std() / pl.len().sqrt()).fill_null(0.0),
-        )
-        .with_columns(
-            low=pl.col("mean") - pl.col("se"), high=pl.col("mean") + pl.col("se")
-        )
-    )
+    summary = _summarize_replicates(replicates, ["metric", "encoder", "model"])
     x = alt.X(
         "encoder:N",
         title="Encoder",
@@ -74,62 +122,35 @@ def build_grouped_metric_bars(
         axis=alt.Axis(labelAngle=-30, labelLimit=220, labelOverlap=False),
     )
     offset = alt.XOffset("model:N")
+    tooltip = [
+        alt.Tooltip("encoder:N", title="Encoder"),
+        alt.Tooltip("model:N", title="Model"),
+    ]
     subplots = []
     for metric, title in titles.items():
-        means = alt.Chart(summary.filter(pl.col("metric") == metric)).encode(
-            x=x, xOffset=offset
+        layers = _build_bar_layers(
+            alt.Chart(summary.filter(pl.col("metric") == metric)).encode(
+                x=x, xOffset=offset
+            ),
+            alt.Chart(replicates.filter(pl.col("metric") == metric)).encode(
+                x=x, xOffset=offset
+            ),
+            alt.Color("model:N", title="Surrogate model"),
+            tooltip,
+            _CAP_WIDTH,
         )
-        layers = [
-            means.mark_bar().encode(
-                y=alt.Y("mean:Q", title=None),
-                color=alt.Color("model:N", title="Surrogate model"),
-                tooltip=[
-                    alt.Tooltip("encoder:N", title="Encoder"),
-                    alt.Tooltip("model:N", title="Model"),
-                    alt.Tooltip("mean:Q", title="Mean", format=".3g"),
-                    alt.Tooltip("se:Q", title="Standard error", format=".3g"),
-                ],
-            ),
-            # Drawn as a rule and two caps, each offset like the bars
-            means.mark_rule(color="black").encode(
-                y=alt.Y("low:Q", title=None), y2="high:Q"
-            ),
-            means.mark_tick(color="black", size=_CAP_WIDTH, thickness=1.5).encode(
-                y="low:Q"
-            ),
-            means.mark_tick(color="black", size=_CAP_WIDTH, thickness=1.5).encode(
-                y="high:Q"
-            ),
-            alt.Chart(replicates.filter(pl.col("metric") == metric))
-            .mark_circle(color="black", size=20, opacity=0.6)
-            .encode(
-                x=x,
-                xOffset=offset,
-                y="value:Q",
-                tooltip=[
-                    alt.Tooltip("model:N", title="Model"),
-                    alt.Tooltip("value:Q", title="Replicate", format=".3g"),
-                ],
-            ),
-        ]
         baseline = baselines.filter(pl.col("metric") == metric)
         if not baseline.is_empty():
             layers.append(
-                alt.Chart(
-                    pl.DataFrame(
-                        {
-                            "value": [baseline["value"].mean()],
-                            "series": ["Random model"],
-                        }
+                _build_random_rule(
+                    alt.Chart(
+                        pl.DataFrame(
+                            {
+                                "value": [baseline["value"].mean()],
+                                "series": ["Random model"],
+                            }
+                        )
                     )
-                )
-                .mark_rule(color="grey", strokeWidth=2)
-                .encode(
-                    y="value:Q",
-                    strokeDash=_DASHED,
-                    tooltip=[
-                        alt.Tooltip("value:Q", title="Random model", format=".3g")
-                    ],
                 )
             )
         subplots.append(
