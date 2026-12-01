@@ -32,6 +32,48 @@ STRATEGIES = [
     SampleFromPool(n_candidates_per_iteration=100),
     SampleAroundMeasured(n_candidates_per_iteration=100),
 ]
+LANDSCAPE_METRICS = {
+    "mae",
+    "rmse",
+    "spearman",
+    "ndcg_10",
+    "ndcg_96",
+    "ndcg_1pct",
+    "ndcg_10pct",
+}
+
+
+def evaluation_problems(name: str, replicate) -> list[str]:
+    """Every round was evaluated on each set a model campaign evaluates."""
+    result = replicate.simulation_result
+    targets = {"candidates", "picked"}
+    if replicate.al_campaign_config.model_type != ActiveLearningModelType.RANDOM:
+        targets |= {"validation", "landscape"}
+    rounds = range(1, len(result.iteration_results) + 1)
+    expected = {(target, round_) for target in targets for round_ in rounds}
+    found = {(e.target, e.iteration) for e in result.evaluations}
+
+    problems = []
+    if found != expected:
+        problems.append(f"{name}: evaluations differ by {sorted(found ^ expected)}")
+    for evaluation in result.evaluations:
+        names = {metric.name for metric in evaluation.metrics}
+        if evaluation.target == "landscape" and names != LANDSCAPE_METRICS:
+            problems.append(f"{name}: landscape metrics {sorted(names)}")
+    return problems
+
+
+def checkpoint_problems(name: str, replicate, directory: Path) -> list[str]:
+    """The last round's model of a model campaign was saved."""
+    if replicate.al_campaign_config.model_type == ActiveLearningModelType.RANDOM:
+        return []
+    saved = directory / f"seed{replicate.al_campaign_config.seed}"
+    missing = [
+        file for file in ("out.json", "al_bundle.json") if not (saved / file).exists()
+    ]
+    if not list(saved.glob("*.safetensors")):
+        missing.append("a checkpoint")
+    return [f"{name}: {saved} lacks {', '.join(missing)}"] if missing else []
 
 
 def run(results_dir: Path, jobs: int) -> int:
@@ -67,6 +109,10 @@ def run(results_dir: Path, jobs: int) -> int:
             measured = replicate.n_measured()
             if not 0 < measured <= budget:
                 problems.append(f"{path.name}: measured {measured} of {budget}")
+            problems += evaluation_problems(path.name, replicate)
+            problems += checkpoint_problems(
+                path.name, replicate, results_dir / "checkpoints" / path.stem
+            )
 
     for problem in problems:
         logger.error(problem)
