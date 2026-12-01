@@ -227,24 +227,41 @@ def _describe_ndcg_cutoffs(exps: list[DashboardExperimentData], percentage: int)
     return f"n = {ns[0]}" if ns[0] == ns[-1] else f"n = {ns[0]}–{ns[-1]}"
 
 
-def get_metric_titles(
-    exps: list[DashboardExperimentData], error_metric: str
-) -> tuple[dict[str, str], dict[str, str]]:
-    """Subplot titles of the hit metrics and of the final round's prediction metrics."""
-    maximize = exps[0].summary["optimization_mode"] == "MAXIMIZE"
-    hit_titles = {
+def get_metric_titles(error_metric: str) -> dict[str, str]:
+    """Subplot title of each per-replicate metric, in display order."""
+    return {
         "total_hits": "Total Hits",
         "hit_rate": "Hit Rate",
-        "best_label": "Maximum Fitness Achieved"
-        if maximize
-        else "Minimum Label Achieved",
-    }
-    prediction_titles = {
+        "best_label": "Best Label",
         "final_error": error_metric,
         "final_spearman": "Spearman Correlation",
         "final_ndcg@10": "NDCG@10",
         "final_ndcg@96": "NDCG@96",
+        "final_ndcg@1%": "NDCG@1%",
+        "final_ndcg@10%": "NDCG@10%",
+        "miscalibration": "Miscalibration",
+    }
+
+
+def get_dataset_metric_titles(
+    exps: list[DashboardExperimentData], error_metric: str
+) -> tuple[dict[str, str], dict[str, str]]:
+    """Subplot titles of the hit metrics and of the final round's prediction metrics,
+    specifying the dataset's optimization direction and NDCG cutoffs."""
+    maximize = exps[0].summary["optimization_mode"] == "MAXIMIZE"
+    titles = get_metric_titles(error_metric) | {
+        "best_label": "Maximum Fitness Achieved"
+        if maximize
+        else "Minimum Label Achieved",
         "final_ndcg@1%": f"NDCG@1% ({_describe_ndcg_cutoffs(exps, 1)})",
         "final_ndcg@10%": f"NDCG@10% ({_describe_ndcg_cutoffs(exps, 10)})",
     }
-    return hit_titles, prediction_titles
+    hits = ("total_hits", "hit_rate", "best_label")
+    return (
+        {metric: titles[metric] for metric in hits},
+        {
+            metric: title
+            for metric, title in titles.items()
+            if metric.startswith("final_")
+        },
+    )

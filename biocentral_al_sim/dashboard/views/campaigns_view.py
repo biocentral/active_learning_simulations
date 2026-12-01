@@ -8,7 +8,7 @@ from ..frames import (
     build_calibration_frame,
     build_replicate_frame,
     build_rounds_frame,
-    get_metric_titles,
+    get_dataset_metric_titles,
     get_round_errors,
 )
 from ..plots import (
@@ -26,7 +26,7 @@ def render_campaigns_tab(
     random = [exp for exp in subset if exp.model == "RANDOM"]
     surrogates = [exp for exp in subset if exp.model != "RANDOM"]
     metric_name = "Accuracy" if subset[0].summary["is_discrete"] else error_metric
-    hit_titles, prediction_titles = get_metric_titles(subset, error_metric)
+    hit_titles, prediction_titles = get_dataset_metric_titles(subset, error_metric)
     replicates = build_replicate_frame(surrogates, error_metric)
     baselines = build_replicate_frame(random, error_metric)
     present = set(replicates["metric"])
