@@ -5,7 +5,7 @@ import streamlit as st
 from ..dashboard_models import DashboardExperimentData
 from ..paths import RESULTS_DIR
 from .data import get_run_files, load_compressed
-from .setups import filter_experiments, filter_throughput
+from .setups import filter_by
 from .views.ablations_view import render_ablations_tab
 from .views.campaigns_view import render_campaigns_tab
 from .views.dataset_view import render_dataset_tab
@@ -53,8 +53,11 @@ def run() -> None:
     exps = by_dataset[selected_dataset]
 
     st.sidebar.subheader("Campaign Setup")
-    same_throughput = filter_throughput(exps)
-    subset = filter_experiments(same_throughput)
+    with st.sidebar:
+        same_throughput = filter_by(exps, "Throughput")
+        subset = filter_by(
+            filter_by(same_throughput, "Candidate generation"), "Delta embeddings"
+        )
     st.sidebar.subheader("Display")
     error_metric = st.sidebar.radio("Error metric", ["RMSE", "MAE"], horizontal=True)
 
