@@ -1,8 +1,9 @@
-"""Labels and descriptions of campaign setups, and the sidebar filters that pick them."""
+"""Labels and descriptions of campaign setups, and the filters that pick them."""
 
 from __future__ import annotations
 
 from collections.abc import Callable
+from typing import Any, NamedTuple
 
 import streamlit as st
 from biocentral_api import CommonEmbedder
@@ -59,47 +60,78 @@ ABLATIONS: dict[str, Callable[[DashboardCampaignSetup], bool]] = {
 }
 
 
-def filter_throughput(
-    experiments: list[DashboardExperimentData],
-) -> list[DashboardExperimentData]:
-    """Narrow a dataset's experiments to one throughput."""
-    by_size = sorted(
-        experiments,
-        key=lambda e: (e.setup.n_start, e.setup.n_suggestions_per_iteration),
-    )
-    throughput = st.sidebar.radio(
-        "Throughput",
-        list(dict.fromkeys(describe_throughput(e.setup) for e in by_size)),
+def _rank_encoder(embedder: str) -> tuple[int, str]:
+    """Sort key of the encoders in ENCODER_LABELS order, then the others by name."""
+    known = list(ENCODER_LABELS)
+    return known.index(embedder) if embedder in known else len(known), embedder
+
+
+class Dimension(NamedTuple):
+    """A way campaigns differ, to filter them by or group them along."""
+
+    get_value: Callable[[DashboardExperimentData], str]
+    sort_key: Callable[[DashboardExperimentData], Any]
+    help: str | None = None
+    horizontal: bool = False
+
+
+DIMENSIONS: dict[str, Dimension] = {
+    "Encoder": Dimension(
+        lambda exp: get_encoder_label(exp.embedder),
+        lambda exp: _rank_encoder(exp.embedder),
+    ),
+    "Surrogate model": Dimension(lambda exp: exp.model, lambda exp: exp.model),
+    "Throughput": Dimension(
+        lambda exp: describe_throughput(exp.setup),
+        lambda exp: (exp.setup.n_start, exp.setup.n_suggestions_per_iteration),
         help="Starting set + rounds × sequences chosen per round",
-    )
-    return [e for e in experiments if describe_throughput(e.setup) == throughput]
-
-
-def filter_experiments(
-    experiments: list[DashboardExperimentData],
-) -> list[DashboardExperimentData]:
-    """Filter experiments to one candidate source and embedding variant."""
-    by_source = sorted(experiments, key=lambda e: e.setup.n_substitutions or 0)
-    source = st.sidebar.radio(
-        "Candidate generation",
-        list(dict.fromkeys(describe_candidate_source(e.setup) for e in by_source)),
+    ),
+    "Candidate generation": Dimension(
+        lambda exp: describe_candidate_source(exp.setup),
+        lambda exp: exp.setup.n_substitutions or 0,
         help="Pool: random unseen variants of the landscape. Generated: mutants of the "
         "variants measured so far.",
-    )
-    experiments = [
-        e for e in experiments if describe_candidate_source(e.setup) == source
-    ]
-
-    if not any(e.setup.use_delta_embeddings for e in experiments):
-        return experiments
-    delta = st.sidebar.radio(
-        "Delta embeddings",
-        ["Off", "On"],
+    ),
+    "Delta embeddings": Dimension(
+        lambda exp: "On" if exp.setup.use_delta_embeddings else "Off",
+        lambda exp: exp.setup.use_delta_embeddings,
         horizontal=True,
+    ),
+}
+
+
+def get_values(experiments: list[DashboardExperimentData], name: str) -> list[str]:
+    """Values of a dimension among the experiments, in display order."""
+    dimension = DIMENSIONS[name]
+    return list(
+        dict.fromkeys(
+            dimension.get_value(e) for e in sorted(experiments, key=dimension.sort_key)
+        )
     )
-    # The random model has no delta variant and stays in as the baseline
+
+
+def filter_by(
+    experiments: list[DashboardExperimentData], name: str
+) -> list[DashboardExperimentData]:
+    """Narrow the experiments to a dimension's value, picked with a radio button where the
+    surrogate models differ in it. The random model stays in as the baseline where it
+    doesn't vary along the dimension, e.g. encoder."""
+    dimension = DIMENSIONS[name]
+    values = get_values([e for e in experiments if e.model != "RANDOM"], name)
+    if not values:
+        return experiments
+    value = (
+        values[0]
+        if len(values) == 1
+        else st.radio(
+            name, values, help=dimension.help, horizontal=dimension.horizontal
+        )
+    )
+    random = [e for e in experiments if e.model == "RANDOM"]
+    random_varies = len(get_values(random, name)) > 1
     return [
         e
         for e in experiments
-        if e.setup.use_delta_embeddings == (delta == "On") or e.model == "RANDOM"
+        if dimension.get_value(e) == value
+        or (e.model == "RANDOM" and not random_varies)
     ]
