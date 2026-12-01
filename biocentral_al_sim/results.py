@@ -320,6 +320,9 @@ class ActiveLearningMultipleSimulationResult:
                     SequenceData(seq_id="Dummy3", seq="GDUMMY").model_dump(),
                 ]
 
+            # The final model is saved next to the results, so it need not make them larger
+            result_dict["simulation_result"].pop("final_model", None)
+
             json_results.append(result_dict)
 
         tmp_path = path.with_name(path.name + ".tmp")
