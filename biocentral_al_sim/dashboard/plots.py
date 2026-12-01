@@ -11,19 +11,36 @@ import streamlit as st
 
 from ..plots import round_axis
 
+# Thousands and up with an SI prefix, e.g. 2k; smaller values keep their default label
+_AXIS_LABEL = "abs(datum.value) >= 1000 ? format(datum.value, '~s') : datum.label"
+
+
+def _format_fields(*fields: str) -> dict[str, str]:
+    """Calculations of `<field>_text` for tooltips:
+    - three significant digits
+    - from a thousand up with an SI prefix as on the axes, e.g. 7.35k
+    - never in e notation."""
+    return {
+        # From 999.5, which three significant digits round to 1k
+        f"{field}_text": f"abs(datum['{field}']) >= 999.5 "
+        f"? format(datum['{field}'], '.3~s') : format(datum['{field}'], '.3~r')"
+        for field in fields
+    }
+
 
 def draw(
     chart: alt.Chart | alt.LayerChart | alt.FacetChart | alt.ConcatChart, **kwargs
 ) -> None:
-    """Draw an Altair chart, with black axis, legend and facet text in the light theme."""
+    """Draw an Altair chart with thousands abbreviated on its axes, and black axis, legend
+    and facet text in the light theme."""
+    axis = {"labelExpr": _AXIS_LABEL}
+    # These replace any axis, legend or header config; the charts drawn here set none
     if st.context.theme.type == "light":
-        # These replace any axis, legend or header config; the charts drawn here set none
-        chart = (
-            chart.configure_axis(labelColor="black", titleColor="black")
-            .configure_legend(labelColor="black", titleColor="black")
-            .configure_header(labelColor="black", titleColor="black")
-        )
-    st.altair_chart(chart, **kwargs)
+        axis |= {"labelColor": "black", "titleColor": "black"}
+        chart = chart.configure_legend(
+            labelColor="black", titleColor="black"
+        ).configure_header(labelColor="black", titleColor="black")
+    st.altair_chart(chart.configure_axis(**axis), **kwargs)
 
 
 # Dashed reference lines (random model, perfect calibration), each with a legend entry
@@ -62,14 +79,16 @@ def _build_bar_layers(
 ) -> list[alt.Chart]:
     """Bars of the means with standard error whiskers, and the replicates as dots, from
     charts that encode x and xOffset. `tooltip` names a bar's group."""
+    means = means.transform_calculate(**_format_fields("mean", "se"))
+    replicates = replicates.transform_calculate(**_format_fields("value"))
     return [
         means.mark_bar().encode(
             y=alt.Y("mean:Q", title=None),
             color=color,
             tooltip=[
                 *tooltip,
-                alt.Tooltip("mean:Q", title="Mean", format=".3g"),
-                alt.Tooltip("se:Q", title="Standard error", format=".3g"),
+                alt.Tooltip("mean_text:N", title="Mean"),
+                alt.Tooltip("se_text:N", title="Standard error"),
             ],
         ),
         # Drawn as a rule and two caps, each offset like the bars
@@ -82,17 +101,21 @@ def _build_bar_layers(
         ),
         replicates.mark_circle(color="black", size=20, opacity=0.6).encode(
             y="value:Q",
-            tooltip=[*tooltip, alt.Tooltip("value:Q", title="Replicate", format=".3g")],
+            tooltip=[*tooltip, alt.Tooltip("value_text:N", title="Replicate")],
         ),
     ]
 
 
 def _build_random_rule(chart: alt.Chart) -> alt.Chart:
     """The random model as a dashed grey line at `value`, from a chart with a series column."""
-    return chart.mark_rule(color="grey", strokeWidth=2).encode(
-        y="value:Q",
-        strokeDash=_DASHED,
-        tooltip=[alt.Tooltip("value:Q", title="Random model", format=".3g")],
+    return (
+        chart.transform_calculate(**_format_fields("value"))
+        .mark_rule(color="grey", strokeWidth=2)
+        .encode(
+            y="value:Q",
+            strokeDash=_DASHED,
+            tooltip=[alt.Tooltip("value_text:N", title="Random model")],
+        )
     )
 
 
@@ -303,7 +326,7 @@ def build_replicate_rounds_chart(
     tooltip = [
         alt.Tooltip("seed:N", title="Seed"),
         alt.Tooltip("round:Q", title="Round"),
-        alt.Tooltip("value:Q", title=y_title, format=".3g"),
+        alt.Tooltip("value_text:N", title=y_title),
     ]
     if mean_line:
         layers = [
@@ -336,6 +359,7 @@ def build_replicate_rounds_chart(
     if "panel" in rounds.columns:
         return (
             alt.layer(*layers, data=data)
+            .transform_calculate(**_format_fields("value"))
             .properties(width=600, height=220)
             .facet(
                 row=alt.Row(
@@ -349,7 +373,11 @@ def build_replicate_rounds_chart(
             .mark_rule(color="red", strokeDash=[6, 4], strokeWidth=2)
             .encode(y="target:Q")
         )
-    return alt.layer(*layers, data=data).properties(height=320)
+    return (
+        alt.layer(*layers, data=data)
+        .transform_calculate(**_format_fields("value"))
+        .properties(height=320)
+    )
 
 
 def build_rounds_by_model_chart(
@@ -387,7 +415,7 @@ def build_rounds_by_model_chart(
             tooltip=[
                 alt.Tooltip("encoder:N", title="Encoder"),
                 alt.Tooltip("round:Q", title="Round"),
-                alt.Tooltip("value:Q", title=y_title, format=".3g"),
+                alt.Tooltip("value_text:N", title=y_title),
             ],
         )
     ]
@@ -412,7 +440,7 @@ def build_rounds_by_model_chart(
                 strokeDash=_DASHED,
                 tooltip=[
                     alt.Tooltip("round:Q", title="Round"),
-                    alt.Tooltip("value:Q", title="Random model", format=".3g"),
+                    alt.Tooltip("value_text:N", title="Random model"),
                 ],
             )
         )
@@ -424,7 +452,10 @@ def build_rounds_by_model_chart(
             "panel:N", title=None, sort=list(dict.fromkeys(rounds["panel"]))
         )
     return (
-        alt.layer(*layers, data=data).properties(width=300, height=220).facet(**facets)
+        alt.layer(*layers, data=data)
+        .transform_calculate(**_format_fields("value"))
+        .properties(width=300, height=220)
+        .facet(**facets)
     )
 
 
