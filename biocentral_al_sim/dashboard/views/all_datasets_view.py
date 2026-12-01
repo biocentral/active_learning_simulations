@@ -179,6 +179,8 @@ def render_all_datasets_view(
         build_dataset_grid_chart(
             replicates,
             baselines,
+            runs,
+            datasets,
             {metric: titles[metric] for metric in metrics},
             x_title=x,
             x_order=x_order,
@@ -192,6 +194,8 @@ def render_all_datasets_view(
         f"Bars: mean over each campaign's {'/'.join(map(str, n_replicates))} replicates, "
         "dots: the replicates, whiskers: standard error. "
         + ("Dashed line: the random model. " if random else "")
+        + "n/a: no bar, as the campaign didn't run or none of its replicates has a value; "
+        "hover for which. "
         + "Best Label: the best among a campaign's chosen sequences. Prediction metrics "
         "and miscalibration as on the Campaigns and Ablations tabs, on the variants the "
         "final round's model scored. Each subplot has its own y axis. The campaign setups "
