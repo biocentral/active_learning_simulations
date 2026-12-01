@@ -193,6 +193,8 @@ _GRID_ROW_HEADER = 24  # the rotated metric titles in Streamlit, with a few px t
 def build_dataset_grid_chart(
     replicates: pl.DataFrame,
     baselines: pl.DataFrame,
+    runs: pl.DataFrame,
+    datasets: list[str],
     titles: dict[str, str],
     x_title: str,
     x_order: list[str],
@@ -203,12 +205,14 @@ def build_dataset_grid_chart(
     """A column per dataset and a row per metric. Own y axis for every subplot. Per x
     value, a bar per color value with the mean over its replicates, standard error whiskers
     and the replicates as dots. Random model as dashed line, across the subplot unless it
-    varies along x.
+    varies along x. A slot without a bar reads n/a.
 
     Args:
         replicates: Columns dataset, metric, x, color, value, a row per replicate.
         baselines: The random model's replicates, columns dataset, metric, value, and x or
             color where the random model varies along them; may be empty.
+        runs: Columns dataset, x, color, a row per campaign that ran.
+        datasets: Datasets in column order, each shown even without campaigns.
         titles: Row title by metric, in display order.
         x_title: Title of the x axis.
         x_order: Values of x in axis order, each shown even without bars.
@@ -218,13 +222,37 @@ def build_dataset_grid_chart(
         width: Width in pixels the chart fills.
     """
     random_by = [column for column in ("x", "color") if column in baselines.columns]
+    summary = _summarize_replicates(replicates, ["dataset", "metric", "x", "color"])
+    # A slot without a bar either didn't run or has no replicate with a value
+    slots = (
+        pl.DataFrame({"dataset": datasets})
+        .join(pl.DataFrame({"metric": list(titles)}), how="cross")
+        .join(pl.DataFrame({"x": x_order}), how="cross")
+        .join(pl.DataFrame({"color": color_order}), how="cross")
+    )
+    missing = (
+        slots.join(summary, on=["dataset", "metric", "x", "color"], how="anti")
+        .join(
+            runs.unique().with_columns(ran=pl.lit(True)),
+            on=["dataset", "x", "color"],
+            how="left",
+        )
+        .select(
+            "dataset",
+            "metric",
+            "x",
+            "color",
+            reason=pl.when(pl.col("ran"))
+            .then(pl.lit("No replicate has a value"))
+            .otherwise(pl.lit("Not run")),
+        )
+    )
     data = (
         pl.concat(
             [
-                _summarize_replicates(
-                    replicates, ["dataset", "metric", "x", "color"]
-                ).with_columns(kind=pl.lit("summary")),
+                summary.with_columns(kind=pl.lit("summary")),
                 replicates.with_columns(kind=pl.lit("replicate")),
+                missing.with_columns(kind=pl.lit("missing")),
                 baselines.group_by(["dataset", "metric", *random_by])
                 .agg(pl.col("value").mean())
                 .with_columns(kind=pl.lit("random"), series=pl.lit("Random model")),
@@ -234,7 +262,7 @@ def build_dataset_grid_chart(
         .filter(pl.col("metric").is_in(list(titles)))
         .with_columns(metric=pl.col("metric").replace_strict(titles))
     )
-    n_datasets = data["dataset"].n_unique()
+    n_datasets = len(datasets)
     # Each column takes a y axis, a subplot and spacing; Vega pads the chart by 5 px a side
     plots_width = width - _GRID_ROW_HEADER - 10 - (n_datasets - 1) * _GRID_SPACING
     # Narrower subplots can't show their bars, so the chart scrolls instead
@@ -265,6 +293,21 @@ def build_dataset_grid_chart(
         cap_width,
         y_axis=alt.Axis(minExtent=_GRID_AXIS_EXTENT, maxExtent=_GRID_AXIS_EXTENT),
     )
+    layers.append(
+        # Upright, so it fits the narrowest slot, and at the bottom edge, clear of the zero
+        # and random model lines
+        bars.transform_filter(alt.datum.kind == "missing")
+        .mark_text(
+            text="n/a",
+            angle=270,
+            align="left",
+            baseline="middle",
+            dx=3,
+            fontSize=9,
+            color="grey",
+        )
+        .encode(y=alt.value("height"), tooltip=[alt.Tooltip("reason:N", title="n/a")])
+    )
     if not baselines.is_empty():
         # With the legend on top, like the colors'
         dashed = _DASHED.copy()
@@ -290,6 +333,7 @@ def build_dataset_grid_chart(
             column=alt.Column(
                 "dataset:N",
                 title=None,
+                sort=datasets,
                 header=alt.Header(labelLimit=subplot_width + _GRID_AXIS_EXTENT),
             ),
             spacing=_GRID_SPACING,
