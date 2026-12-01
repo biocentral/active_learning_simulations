@@ -1,9 +1,11 @@
 from __future__ import annotations
 
 import hashlib
+from pathlib import Path
 
+import yaml
 from biocentral_api import ActiveLearningOptimizationMode, SequenceData
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from .datasets import ALSimulatorDataset
 from .splits import DEFAULT_SEED, ALSimulatorSplit
@@ -18,9 +20,6 @@ class CampaignSettings(BaseModel):
 
     model_config = ConfigDict(frozen=True)
 
-    short_name: str = Field(
-        description="Tag identifying the regime, used in file names"
-    )
     n_start: int = Field(description="Starting set size, including wildtype / parent")
     n_suggestions_per_iteration: int = Field(description="Variants measured per round")
     n_iterations: int = Field(default=8, description="Rounds a campaign is allowed")
@@ -46,6 +45,13 @@ class CampaignSettings(BaseModel):
         default=None,
         description="Stop after this many consecutive rounds without a hit.",
     )
+
+    @property
+    def regime(self) -> str:
+        """Label of the budget: starting set + rounds × variants per round."""
+        return (
+            f"{self.n_start} + {self.n_iterations} × {self.n_suggestions_per_iteration}"
+        )
 
     @property
     def max_labels_budget(self) -> int:
@@ -87,18 +93,125 @@ class EngineeringCampaignSettings(CampaignSettings):
     )
 
 
-LOW_THROUGHPUT = CampaignSettings(
-    short_name="low", n_start=10, n_suggestions_per_iteration=5
-)
-HIGH_THROUGHPUT = CampaignSettings(
-    short_name="high", n_start=96, n_suggestions_per_iteration=48
-)
-THROUGHPUTS = {
-    settings.short_name: settings for settings in (LOW_THROUGHPUT, HIGH_THROUGHPUT)
-}
+class Throughput(BaseModel):
+    """A campaign's budget: starting set + rounds × variants measured per round, with
+    optional early stops."""
 
-# Default for callers that do not choose a regime
-CAMPAIGN_SETTINGS = LOW_THROUGHPUT
+    model_config = ConfigDict(extra="forbid")
+
+    n_start: int = Field(
+        ge=1, description="Initial budget: starting set size, wild type included"
+    )
+    n_suggestions_per_round: int = Field(
+        ge=1, description="Budget per round: variants measured each round"
+    )
+    n_rounds: int = Field(ge=1, description="Number of rounds")
+    stop_at_n_hits: int | None = Field(
+        default=None, ge=1, description="Stop once this many hits are found"
+    )
+    stop_after_failed_rounds: int | None = Field(
+        default=None,
+        ge=1,
+        description="Stop after this many consecutive rounds without a hit",
+    )
+
+    def campaign_settings(self, **fields) -> CampaignSettings:
+        """Campaign settings with this budget, plus `fields`."""
+        return CampaignSettings(
+            n_start=self.n_start,
+            n_suggestions_per_iteration=self.n_suggestions_per_round,
+            n_iterations=self.n_rounds,
+            stop_at_n_hits=self.stop_at_n_hits,
+            stop_after_failed_rounds=self.stop_after_failed_rounds,
+            **fields,
+        )
+
+
+class EngineeringGrid(BaseModel):
+    """Engineering experiment grid: every combination of throughput, delta embeddings and
+    candidate source, run on each dataset."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    datasets: list[ALSimulatorDataset] = Field(
+        min_length=1, description="Engineering datasets, by enum name"
+    )
+    throughputs: list[Throughput] = Field(min_length=1, description="Budgets to run")
+    redraw_start_set: bool = Field(
+        default=True,
+        description="Draw a fresh starting set per replicate. False shares one across "
+        "replicates.",
+    )
+    n_replicates: int | None = Field(
+        default=None,
+        description="Seeded repeats per experiment. "
+        "Increasing it on a saved experiment runs only the missing replicates.",
+    )
+    delta_embeddings: list[bool] = Field(
+        default=[False],
+        min_length=1,
+        description="Subtract the wildtype embedding from each variant embedding. "
+        "Skipped for baseline embedders, which the server rejects.",
+    )
+    generate_candidates: list[bool] = Field(
+        default=[False],
+        min_length=1,
+        description="False draws candidates from the landscape at random, True "
+        "mutates variants already measured",
+    )
+    n_substitutions: int = Field(
+        default=1,
+        ge=1,
+        description="Number of substitutions to add to measured sequences each round",
+    )
+    jobs: int = Field(
+        default=1,
+        ge=1,
+        description="Experiments run concurrently. Needs enough biocentral-worker "
+        "replicas to avoid waiting and SERVER_DEBUG set on the server to avoid "
+        "throttling.",
+    )
+
+    @field_validator("datasets", mode="before")
+    @classmethod
+    def _datasets_by_name(cls, names: list[str]) -> list[ALSimulatorDataset]:
+        return _datasets_by_name(names, ALSimulatorDataset.engineering())
+
+
+class ScreeningGrid(BaseModel):
+    """Screening experiment grid: every throughput, run on each dataset."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    datasets: list[ALSimulatorDataset] = Field(
+        min_length=1, description="Screening datasets, by enum name"
+    )
+    throughputs: list[Throughput] = Field(min_length=1, description="Budgets to run")
+    n_replicates: int | None = Field(
+        default=None,
+        description="Seeded repeats per experiment. "
+        "Increasing it on a saved experiment runs only the missing replicates.",
+    )
+
+    @field_validator("datasets", mode="before")
+    @classmethod
+    def _datasets_by_name(cls, names: list[str]) -> list[ALSimulatorDataset]:
+        return _datasets_by_name(names, ALSimulatorDataset.screening())
+
+
+def _datasets_by_name(
+    names: list[str], choices: list[ALSimulatorDataset]
+) -> list[ALSimulatorDataset]:
+    """Map case-insensitive enum names to datasets, allowing only `choices`."""
+    valid = {dataset.name.lower(): dataset for dataset in choices}
+    if unknown := [name for name in names if str(name).lower() not in valid]:
+        raise ValueError(f"unknown datasets {unknown}, choose from {[*valid]}")
+    return [valid[str(name).lower()] for name in names]
+
+
+def load_grid[GridT: BaseModel](path: Path, grid_cls: type[GridT]) -> GridT:
+    """Validate the YAML file at `path` as a `grid_cls`."""
+    return grid_cls.model_validate(yaml.safe_load(path.read_text()))
 
 
 class ActiveLearningFixedBaseConfig(BaseModel):
@@ -115,7 +228,7 @@ class ActiveLearningFixedBaseConfig(BaseModel):
     # Split config (see splits). FULL_POOL is the identity split and changes nothing.
     split_id: ALSimulatorSplit = ALSimulatorSplit.FULL_POOL
     start_ids: list[str] | None = None
-    settings: CampaignSettings = CAMPAIGN_SETTINGS
+    settings: CampaignSettings
 
     # Campaign config
     optimization_mode: ActiveLearningOptimizationMode
