@@ -76,6 +76,7 @@ def _build_bar_layers(
     color: alt.Color,
     tooltip: list[alt.Tooltip],
     cap_width: float,
+    y_axis: alt.Axis = alt.Undefined,
 ) -> list[alt.Chart]:
     """Bars of the means with standard error whiskers, and the replicates as dots, from
     charts that encode x and xOffset. `tooltip` names a bar's group."""
@@ -83,7 +84,7 @@ def _build_bar_layers(
     replicates = replicates.transform_calculate(**_format_fields("value"))
     return [
         means.mark_bar().encode(
-            y=alt.Y("mean:Q", title=None),
+            y=alt.Y("mean:Q", title=None, axis=y_axis),
             color=color,
             tooltip=[
                 *tooltip,
@@ -182,6 +183,13 @@ def build_grouped_metric_bars(
     return alt.concat(*subplots, columns=columns)
 
 
+# Fixed sizes of the grid's y axes, gaps and metric titles, so that the subplot width that
+# fills the screen follows from its width
+_GRID_AXIS_EXTENT = 45
+_GRID_SPACING = 12
+_GRID_ROW_HEADER = 24  # the rotated metric titles in Streamlit, with a few px to spare
+
+
 def build_dataset_grid_chart(
     replicates: pl.DataFrame,
     baselines: pl.DataFrame,
@@ -190,6 +198,7 @@ def build_dataset_grid_chart(
     x_order: list[str],
     color_title: str,
     color_order: list[str],
+    width: int,
 ) -> alt.FacetChart:
     """A column per dataset and a row per metric. Own y axis for every subplot. Per x
     value, a bar per color value with the mean over its replicates, standard error whiskers
@@ -206,6 +215,7 @@ def build_dataset_grid_chart(
         color_title: Title of the color legend.
         color_order: Values of color in legend order, each given a place even without
             bars.
+        width: Width in pixels the chart fills.
     """
     random_by = [column for column in ("x", "color") if column in baselines.columns]
     data = (
@@ -224,6 +234,13 @@ def build_dataset_grid_chart(
         .filter(pl.col("metric").is_in(list(titles)))
         .with_columns(metric=pl.col("metric").replace_strict(titles))
     )
+    n_datasets = data["dataset"].n_unique()
+    # Each column takes a y axis, a subplot and spacing; Vega pads the chart by 5 px a side
+    plots_width = width - _GRID_ROW_HEADER - 10 - (n_datasets - 1) * _GRID_SPACING
+    # Narrower subplots can't show their bars, so the chart scrolls instead
+    subplot_width = max(40, plots_width // n_datasets - _GRID_AXIS_EXTENT)
+    # Caps no wider than half a bar's slot, so the outer ones stay inside their subplot
+    cap_width = min(_CAP_WIDTH, subplot_width / (len(x_order) * len(color_order)) / 2)
     x = alt.X(
         "x:N",
         title=x_title,
@@ -232,7 +249,9 @@ def build_dataset_grid_chart(
         axis=alt.Axis(labelAngle=-30, labelLimit=220, labelOverlap=False),
     )
     color_scale = alt.Scale(domain=color_order)
-    color = alt.Color("color:N", title=color_title, scale=color_scale)
+    color = alt.Color(
+        "color:N", title=color_title, scale=color_scale, legend=alt.Legend(orient="top")
+    )
     bars = alt.Chart().encode(x=x, xOffset=alt.XOffset("color:N", scale=color_scale))
     layers = _build_bar_layers(
         bars.transform_filter(alt.datum.kind == "summary"),
@@ -243,12 +262,16 @@ def build_dataset_grid_chart(
             alt.Tooltip("x:N", title=x_title),
             alt.Tooltip("color:N", title=color_title),
         ],
-        _CAP_WIDTH,
+        cap_width,
+        y_axis=alt.Axis(minExtent=_GRID_AXIS_EXTENT, maxExtent=_GRID_AXIS_EXTENT),
     )
     if not baselines.is_empty():
+        # With the legend on top, like the colors'
+        dashed = _DASHED.copy()
+        dashed.legend = alt.Legend(symbolType="stroke", orient="top")
         random = _build_random_rule(
             alt.Chart().transform_filter(alt.datum.kind == "random")
-        )
+        ).encode(strokeDash=dashed)
         if "x" in random_by:
             # Spans the x value's band rather than the subplot
             random = random.encode(
@@ -260,10 +283,16 @@ def build_dataset_grid_chart(
         layers.append(random)
     return (
         alt.layer(*layers, data=data)
-        .properties(width=max(120, 10 * len(x_order) * len(color_order)), height=160)
+        .properties(width=subplot_width, height=160)
         .facet(
             row=alt.Row("metric:N", title=None, sort=list(titles.values())),
-            column=alt.Column("dataset:N", title=None),
+            # Cut to the column's width so a longer name doesn't make it wider
+            column=alt.Column(
+                "dataset:N",
+                title=None,
+                header=alt.Header(labelLimit=subplot_width + _GRID_AXIS_EXTENT),
+            ),
+            spacing=_GRID_SPACING,
         )
         .resolve_scale(y="independent")
     )
