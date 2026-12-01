@@ -13,6 +13,29 @@ from ..frames import (
 from ..plots import build_dataset_grid_chart, draw
 from ..setups import DIMENSIONS, filter_by, get_values
 
+_WIDTH_KEY = "main_area_width"
+# Vega-Lite can't fit a faceted chart to its container, so the view measures the main area
+# and sizes the chart to it. The width is sent 200 ms after resizing stops and only when it
+# changed, as each one reruns the app.
+_MEASURE_WIDTH_JS = """
+export default function ({ data, parentElement, setStateValue }) {
+    let timeout;
+    const observer = new ResizeObserver(([entry]) => {
+        const width = Math.floor(entry.contentRect.width);
+        clearTimeout(timeout);
+        if (width !== data) {
+            timeout = setTimeout(() => setStateValue("width", width), 200);
+        }
+    });
+    observer.observe(parentElement);
+    return () => {
+        clearTimeout(timeout);
+        observer.disconnect();
+    };
+}
+"""
+_DEFAULT_WIDTH = 1200  # until the browser has sent the main area's width
+
 _DEFAULT_METRICS = (
     "hit_rate",
     "best_label",
@@ -62,6 +85,17 @@ def render_all_datasets_view(
 ) -> None:
     """Final metrics of every dataset side by side, grouped along two dimensions picked
     here; `setup_filters` holds the filters of the other dimensions."""
+    known_width = (st.session_state.get(_WIDTH_KEY) or {}).get("width")
+    # Registered and mounted on each run, like any Streamlit element
+    measure_width = st.components.v2.component(
+        _WIDTH_KEY, js=_MEASURE_WIDTH_JS, isolate_styles=False
+    )
+    width = (
+        measure_width(
+            key=_WIDTH_KEY, data=known_width, on_width_change=lambda: None
+        ).width
+        or _DEFAULT_WIDTH
+    )
     surrogates = [exp for exp in experiments if exp.model != "RANDOM"]
     varying = [name for name in DIMENSIONS if len(get_values(surrogates, name)) > 1]
     if len(varying) < 2:
@@ -142,6 +176,7 @@ def render_all_datasets_view(
             x_order=x_order,
             color_title=color,
             color_order=color_order,
+            width=width,
         )
     )
     n_replicates = sorted({len(exp.per_sim_n_hits) for exp in surrogates})
