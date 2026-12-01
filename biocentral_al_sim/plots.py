@@ -641,6 +641,32 @@ def build_grouped_metric_bars(
     return alt.concat(*subplots, columns=columns)
 
 
+def _get_symlog_y(values: pl.Series) -> dict:
+    """Scale and axis of a y axis that is linear from zero to the smallest positive value and
+    logarithmic above it, with ticks at 1, 2 and 5 times powers of ten."""
+    positive = values.fill_nan(None).drop_nulls()
+    positive = positive.filter(positive > 0)
+    if positive.is_empty():
+        return {}
+    low, high = positive.min(), positive.max()
+    first_exponent = int(np.floor(np.log10(low)))
+    # log10 rounds a value just below a power of ten up to it
+    if 10.0**first_exponent > low:
+        first_exponent -= 1
+    exponents = range(first_exponent, int(np.ceil(np.log10(high))) + 1)
+    steps = [(m, m * 10.0**e) for e in exponents for m in (1, 2, 5)]
+    first = max(v for _, v in steps if v <= low)
+    last = min(v for _, v in steps if v >= high)
+    ticks = [(m, v) for m, v in steps if first <= v <= last]
+    if len(ticks) > 8:
+        # Too dense to read, so powers of ten only
+        ticks = [(m, v) for m, v in ticks if m == 1]
+    return {
+        "scale": alt.Scale(type="symlog", constant=low, domain=[0, last], nice=False),
+        "axis": alt.Axis(values=[0, *(v for _, v in ticks)], format=".3~r"),
+    }
+
+
 def build_replicate_rounds_chart(
     rounds: pl.DataFrame,
     y_title: str,
@@ -656,7 +682,7 @@ def build_replicate_rounds_chart(
         mean_line: Points per replicate and a line for their mean, instead of a line per
             replicate.
         target: Draw a dashed target line at this value; not with panels.
-        log_y: Draw the y axis on a log scale.
+        log_y: Draw the y axis on a symmetric log scale, which includes zero.
     """
     seeds = list(dict.fromkeys(rounds["seed"]))
     n_rounds = max(rounds["round"], default=1)
@@ -667,7 +693,7 @@ def build_replicate_rounds_chart(
         + pl.col("seed").replace_strict(nudge, return_dtype=pl.Float64),
         seed=pl.col("seed").cast(pl.String),
     )
-    y_scale = alt.Scale(type="log") if log_y else alt.Undefined
+    y_log = _get_symlog_y(rounds["value"]) if log_y else {}
     color = alt.Color("seed:N", title="Seed", sort=[str(seed) for seed in seeds])
     tooltip = [
         alt.Tooltip("seed:N", title="Seed"),
@@ -680,7 +706,7 @@ def build_replicate_rounds_chart(
             .mark_point(filled=True, size=50)
             .encode(
                 x=round_axis(n_rounds, field="x"),
-                y=alt.Y("value:Q", title=y_title, scale=y_scale),
+                y=alt.Y("value:Q", title=y_title, **y_log),
                 color=color,
                 tooltip=tooltip,
             ),
@@ -688,7 +714,7 @@ def build_replicate_rounds_chart(
             .mark_line(color="black")
             .encode(
                 x=round_axis(n_rounds),
-                y=alt.Y("mean(value):Q", title=y_title, scale=y_scale),
+                y=alt.Y("mean(value):Q", title=y_title, **y_log),
             ),
         ]
     else:
@@ -697,7 +723,7 @@ def build_replicate_rounds_chart(
             .mark_line(point=True)
             .encode(
                 x=round_axis(n_rounds),
-                y=alt.Y("value:Q", title=y_title, scale=y_scale),
+                y=alt.Y("value:Q", title=y_title, **y_log),
                 color=color,
                 tooltip=tooltip,
             )
@@ -737,14 +763,16 @@ def build_rounds_by_model_chart(
         baseline: The random model's rows, same columns; may be empty.
         y_title: Title of the y axis.
         encoder_order: Encoders in legend order.
-        log_y: Draw the y axis on a log scale.
+        log_y: Draw the y axis on a symmetric log scale, which includes zero.
         zero_line: Mark zero with a black line, for changes.
     """
     panels = ["panel"] if "panel" in rounds.columns else []
     n_rounds = max(rounds["round"], default=1)
-    y_scale = alt.Scale(type="log") if log_y else alt.Undefined
+    y_log = (
+        _get_symlog_y(pl.concat([rounds["value"], baseline["value"]])) if log_y else {}
+    )
     base = alt.Chart().encode(
-        x=round_axis(n_rounds), y=alt.Y("value:Q", title=y_title, scale=y_scale)
+        x=round_axis(n_rounds), y=alt.Y("value:Q", title=y_title, **y_log)
     )
     layers = [
         base.transform_filter(alt.datum.series == "encoder")
