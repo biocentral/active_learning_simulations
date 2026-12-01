@@ -159,6 +159,93 @@ def build_grouped_metric_bars(
     return alt.concat(*subplots, columns=columns)
 
 
+def build_dataset_grid_chart(
+    replicates: pl.DataFrame,
+    baselines: pl.DataFrame,
+    titles: dict[str, str],
+    x_title: str,
+    x_order: list[str],
+    color_title: str,
+    color_order: list[str],
+) -> alt.FacetChart:
+    """A column per dataset and a row per metric. Own y axis for every subplot. Per x
+    value, a bar per color value with the mean over its replicates, standard error whiskers
+    and the replicates as dots. Random model as dashed line, across the subplot unless it
+    varies along x.
+
+    Args:
+        replicates: Columns dataset, metric, x, color, value, a row per replicate.
+        baselines: The random model's replicates, columns dataset, metric, value, and x or
+            color where the random model varies along them; may be empty.
+        titles: Row title by metric, in display order.
+        x_title: Title of the x axis.
+        x_order: Values of x in axis order, each shown even without bars.
+        color_title: Title of the color legend.
+        color_order: Values of color in legend order, each given a place even without
+            bars.
+    """
+    random_by = [column for column in ("x", "color") if column in baselines.columns]
+    data = (
+        pl.concat(
+            [
+                _summarize_replicates(
+                    replicates, ["dataset", "metric", "x", "color"]
+                ).with_columns(kind=pl.lit("summary")),
+                replicates.with_columns(kind=pl.lit("replicate")),
+                baselines.group_by(["dataset", "metric", *random_by])
+                .agg(pl.col("value").mean())
+                .with_columns(kind=pl.lit("random"), series=pl.lit("Random model")),
+            ],
+            how="diagonal",
+        )
+        .filter(pl.col("metric").is_in(list(titles)))
+        .with_columns(metric=pl.col("metric").replace_strict(titles))
+    )
+    x = alt.X(
+        "x:N",
+        title=x_title,
+        scale=alt.Scale(domain=x_order),
+        # Streamlit's chart theme otherwise hides labels whose boxes overlap
+        axis=alt.Axis(labelAngle=-30, labelLimit=220, labelOverlap=False),
+    )
+    color_scale = alt.Scale(domain=color_order)
+    color = alt.Color("color:N", title=color_title, scale=color_scale)
+    bars = alt.Chart().encode(x=x, xOffset=alt.XOffset("color:N", scale=color_scale))
+    layers = _build_bar_layers(
+        bars.transform_filter(alt.datum.kind == "summary"),
+        bars.transform_filter(alt.datum.kind == "replicate"),
+        color,
+        [
+            alt.Tooltip("dataset:N", title="Dataset"),
+            alt.Tooltip("x:N", title=x_title),
+            alt.Tooltip("color:N", title=color_title),
+        ],
+        _CAP_WIDTH,
+    )
+    if not baselines.is_empty():
+        random = _build_random_rule(
+            alt.Chart().transform_filter(alt.datum.kind == "random")
+        )
+        if "x" in random_by:
+            # Spans the x value's band rather than the subplot
+            random = random.encode(
+                x=alt.X("x:N", scale=alt.Scale(domain=x_order), bandPosition=0),
+                x2=alt.X2("x:N", bandPosition=1),
+            )
+        if "color" in random_by:
+            random = random.encode(color=color)
+        layers.append(random)
+    return (
+        alt.layer(*layers, data=data)
+        .properties(width=max(120, 10 * len(x_order) * len(color_order)), height=160)
+        .facet(
+            row=alt.Row("metric:N", title=None, sort=list(titles.values())),
+            column=alt.Column("dataset:N", title=None),
+        )
+        .resolve_scale(y="independent")
+    )
+
+
 def _get_symlog_y(values: pl.Series) -> dict:
     """Scale and axis of a y axis that is linear from zero to the smallest positive value and
     logarithmic above it, with ticks at 1, 2 and 5 times powers of ten."""

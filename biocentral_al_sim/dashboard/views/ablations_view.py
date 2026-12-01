@@ -11,7 +11,7 @@ from ..frames import (
     ROUNDS_SCHEMA,
     collect_replicate_metrics,
     compute_miscalibration,
-    get_metric_titles,
+    get_dataset_metric_titles,
     get_round_errors,
     pad_rounds,
 )
@@ -140,7 +140,7 @@ def render_ablations_tab(
     exps = [exp for pair in pairs for exp in pair]
     maximize = exps[0].summary["optimization_mode"] == "MAXIMIZE"
     metric_name = "Accuracy" if exps[0].summary["is_discrete"] else error_metric
-    hit_titles, prediction_titles = get_metric_titles(exps, error_metric)
+    hit_titles, prediction_titles = get_dataset_metric_titles(exps, error_metric)
     lower_is_better = {"final_error", "miscalibration"} | (
         set() if maximize else {"best_label"}
     )
