@@ -313,7 +313,11 @@ def _render_simulations_aggregate(
     )
     st.caption(
         "Points: the replicates, line: their mean"
-        + ("; y-axis logarithmic" if metric_name != "Accuracy" else "")
+        + (
+            "; y axis linear up to the smallest value, logarithmic above"
+            if metric_name != "Accuracy"
+            else ""
+        )
         + ". Unseen variants as on the Campaigns tab."
     )
 
@@ -776,7 +780,11 @@ def _render_campaigns_tab(
         )
     )
     st.caption(
-        ("y-axis logarithmic. " if metric_name != "Accuracy" else "")
+        (
+            "y axis linear up to the smallest value, logarithmic above. "
+            if metric_name != "Accuracy"
+            else ""
+        )
         + "Unseen variants: the candidates each round's model scored before choosing the "
         "sequences to measure. With pool candidates, a random sample of up to 1,000 variants the model "
         "has not seen; with generated candidates, mutants of the variants it has measured. "
