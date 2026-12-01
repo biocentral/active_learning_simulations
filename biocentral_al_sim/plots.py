@@ -5,6 +5,7 @@ import re
 import altair as alt
 import numpy as np
 import pandas as pd
+import polars as pl
 
 
 def _extract_consecutive_failures_threshold(
@@ -29,8 +30,10 @@ def _align_iteration_lengths(*lists: list | None) -> tuple[int, list[list]]:
 
 def _compute_convergence_stats(
     per_sim_n_hits: list[list[int]],
-    n_hits_threshold: int,
+    n_hits_threshold: int | None,
 ) -> tuple[list[int], float | None, float | None]:
+    if n_hits_threshold is None:
+        return [], None, None
     convergence_iterations: list[int] = []
     for successes in per_sim_n_hits:
         if not successes:
@@ -118,47 +121,27 @@ def build_metric_evolution_chart(
     )
 
 
-def build_n_hits_chart(n_iteration_hits: list[int]) -> alt.LayerChart:
-    successes = n_iteration_hits or []
-    n_iterations = len(successes)
-    iterations = list(range(1, n_iterations + 1))
-    cumulative = np.cumsum(successes).tolist() if successes else []
-
-    df = pd.DataFrame(
+def build_n_hits_chart(n_iteration_hits: list[int]) -> alt.Chart:
+    """Cumulative hits per round."""
+    n_rounds = len(n_iteration_hits or [])
+    df = pl.DataFrame(
         {
-            "iteration": iterations,
-            "per_iteration": successes,
-            "cumulative": cumulative,
+            "round": range(1, n_rounds + 1),
+            "cumulative": np.cumsum(n_iteration_hits or []).astype(int),
         }
     )
-
-    bars = (
-        alt.Chart(df)
-        .mark_bar(opacity=0.35, color="#7fc97f")
-        .encode(
-            x=alt.X("iteration:Q", title="Iteration"),
-            y=alt.Y("per_iteration:Q", title="Target Successes"),
-            tooltip=[
-                alt.Tooltip("iteration:Q", title="Iteration"),
-                alt.Tooltip("per_iteration:Q", title="Per Iteration"),
-                alt.Tooltip("cumulative:Q", title="Cumulative"),
-            ],
-        )
-    )
-    line = (
+    return (
         alt.Chart(df)
         .mark_line(point=True, color="#1b7837", strokeWidth=2)
         .encode(
-            x="iteration:Q",
-            y=alt.Y("cumulative:Q", title="Target Successes"),
+            x=round_axis(n_rounds),
+            y=alt.Y("cumulative:Q", title="Hits"),
             tooltip=[
-                alt.Tooltip("iteration:Q", title="Iteration"),
-                alt.Tooltip("cumulative:Q", title="Cumulative"),
+                alt.Tooltip("round:Q", title="Round"),
+                alt.Tooltip("cumulative:Q", title="Hits"),
             ],
         )
-    )
-    return alt.layer(bars, line).properties(
-        title="Target Successes Over Iterations", height=320
+        .properties(title="Hits", height=320)
     )
 
 
@@ -166,25 +149,27 @@ def build_consecutive_failures_chart(
     iteration_consecutive_failures: list[int],
     stop_reasons: list[str] | None,
 ) -> alt.LayerChart:
+    """Rounds in a row without a hit, at the end of each round."""
     failures = iteration_consecutive_failures or []
-    iterations = list(range(len(failures) + 1))
-    values = [0] + list(failures)
-    df = pd.DataFrame({"iteration": iterations, "failures": values})
+    df = pl.DataFrame({"round": range(1, len(failures) + 1), "failures": failures})
 
     step = (
         alt.Chart(df)
         .mark_line(interpolate="step-after", color="#d7301f", strokeWidth=2, point=True)
         .encode(
-            x=alt.X("iteration:Q", title="Iteration"),
-            y=alt.Y("failures:Q", title="Consecutive Failures"),
-            tooltip=["iteration:Q", "failures:Q"],
+            x=round_axis(len(failures)),
+            y=alt.Y("failures:Q", title="Consecutive failures"),
+            tooltip=[
+                alt.Tooltip("round:Q", title="Round"),
+                alt.Tooltip("failures:Q", title="Consecutive failures"),
+            ],
         )
     )
     layers: list[alt.Chart] = [step]
 
     threshold = _extract_consecutive_failures_threshold(stop_reasons)
     if threshold is not None:
-        rule_df = pd.DataFrame(
+        rule_df = pl.DataFrame(
             {"y": [threshold], "label": [f"Threshold ({threshold})"]}
         )
         rule = (
@@ -194,9 +179,7 @@ def build_consecutive_failures_chart(
         )
         layers.append(rule)
 
-    return alt.layer(*layers).properties(
-        title="Consecutive Failures Tracking", height=320
-    )
+    return alt.layer(*layers).properties(title="Consecutive Failures", height=320)
 
 
 def build_suggested_labels_chart(
@@ -342,8 +325,10 @@ def build_performance_summary_chart(
 def build_mean_cumulative_successes_chart(
     per_sim_n_hits: list[list[int]],
     per_sim_is_success: list[bool],
-    target_threshold: int,
+    target_threshold: int | None,
 ) -> alt.LayerChart:
+    """Cumulative hits per simulation and their mean. Without a target threshold there is no
+    success to colour the simulations by, nor a target line."""
     if not per_sim_n_hits:
         return alt.layer(
             alt.Chart(pd.DataFrame({"x": [], "y": []})).mark_line()
@@ -384,26 +369,30 @@ def build_mean_cumulative_successes_chart(
         }
     )
 
+    tooltip = [
+        alt.Tooltip("iteration:Q", title="Iteration"),
+        alt.Tooltip("value:Q", title="Cumulative"),
+        alt.Tooltip("sim:N", title="Sim #"),
+    ]
     individual = (
         alt.Chart(indiv_df)
-        .mark_line(opacity=0.25, strokeWidth=1)
+        .mark_line(opacity=0.25, strokeWidth=1, color="grey")
         .encode(
             x=alt.X("iteration:Q", title="Iteration"),
             y=alt.Y("value:Q", title="Cumulative Target Successes"),
             detail="sim:N",
+            tooltip=tooltip,
+        )
+    )
+    if target_threshold is not None:
+        individual = individual.encode(
             color=alt.Color(
                 "is_success:N",
                 scale=alt.Scale(domain=[True, False], range=["#2ecc71", "#e74c3c"]),
                 legend=alt.Legend(title="Run success"),
             ),
-            tooltip=[
-                alt.Tooltip("iteration:Q", title="Iteration"),
-                alt.Tooltip("value:Q", title="Cumulative"),
-                alt.Tooltip("sim:N", title="Sim #"),
-                alt.Tooltip("is_success:N", title="Success"),
-            ],
+            tooltip=[*tooltip, alt.Tooltip("is_success:N", title="Success")],
         )
-    )
 
     band = (
         alt.Chart(summary_df)
@@ -428,18 +417,18 @@ def build_mean_cumulative_successes_chart(
             ],
         )
     )
-    rule_df = pd.DataFrame(
-        {"y": [target_threshold], "label": [f"Target ({target_threshold})"]}
-    )
-    target_rule = (
-        alt.Chart(rule_df)
-        .mark_rule(color="red", strokeDash=[6, 4], strokeWidth=2)
-        .encode(y="y:Q", tooltip=["label:N"])
-    )
+    layers = [individual, band, mean_line]
+    if target_threshold is not None:
+        rule_df = pd.DataFrame(
+            {"y": [target_threshold], "label": [f"Target ({target_threshold})"]}
+        )
+        layers.append(
+            alt.Chart(rule_df)
+            .mark_rule(color="red", strokeDash=[6, 4], strokeWidth=2)
+            .encode(y="y:Q", tooltip=["label:N"])
+        )
 
-    return alt.layer(individual, band, mean_line, target_rule).properties(
-        title="Target Discovery Progress", height=360
-    )
+    return alt.layer(*layers).properties(title="Target Discovery Progress", height=360)
 
 
 def build_mean_metric_evolution_chart(
@@ -529,154 +518,11 @@ def build_mean_metric_evolution_chart(
     )
 
 
-def build_cross_experiment_cumulative_chart(
-    experiments: dict[str, list[list[int]]],
-    targets: dict[str, int],
-) -> alt.LayerChart:
-    rows: list[dict] = []
-    rule_rows: list[dict] = []
-    for name, per_sim in experiments.items():
-        if not per_sim:
-            continue
-        max_iter = max(len(s) for s in per_sim)
-        padded = np.array(
-            [list(s) + [0] * (max_iter - len(s)) for s in per_sim], dtype=float
-        )
-        cumulative = np.cumsum(padded, axis=1)
-        mean = cumulative.mean(axis=0)
-        std = cumulative.std(axis=0)
-        for it_idx in range(max_iter):
-            rows.append(
-                {
-                    "experiment": name,
-                    "iteration": it_idx + 1,
-                    "mean": float(mean[it_idx]),
-                    "low": float(max(0.0, mean[it_idx] - std[it_idx])),
-                    "high": float(mean[it_idx] + std[it_idx]),
-                }
-            )
-        if name in targets:
-            rule_rows.append({"experiment": name, "target": targets[name]})
-
-    df = pd.DataFrame(rows)
-    if df.empty:
-        return alt.layer(
-            alt.Chart(pd.DataFrame({"x": [], "y": []})).mark_line()
-        ).properties(
-            title="Cross-Experiment: Cumulative Target Successes (mean)", height=360
-        )
-
-    band = (
-        alt.Chart(df)
-        .mark_area(opacity=0.15)
-        .encode(
-            x=alt.X("iteration:Q", title="Iteration"),
-            y="low:Q",
-            y2="high:Q",
-            color=alt.Color("experiment:N", title="Experiment"),
-        )
-    )
-    line = (
-        alt.Chart(df)
-        .mark_line(point=True, strokeWidth=2)
-        .encode(
-            x="iteration:Q",
-            y=alt.Y("mean:Q", title="Cumulative Target Successes (mean)"),
-            color=alt.Color("experiment:N", title="Experiment"),
-            tooltip=[
-                alt.Tooltip("experiment:N", title="Experiment"),
-                alt.Tooltip("iteration:Q", title="Iteration"),
-                alt.Tooltip("mean:Q", title="Mean", format=".2f"),
-                alt.Tooltip("low:Q", title="-1 SD", format=".2f"),
-                alt.Tooltip("high:Q", title="+1 SD", format=".2f"),
-            ],
-        )
-    )
-
-    layers: list[alt.Chart] = [band, line]
-    if rule_rows:
-        rule_df = pd.DataFrame(rule_rows)
-        rules = (
-            alt.Chart(rule_df)
-            .mark_rule(strokeDash=[6, 4], opacity=0.6)
-            .encode(
-                y="target:Q",
-                color=alt.Color("experiment:N", title="Experiment"),
-                tooltip=[
-                    alt.Tooltip("experiment:N", title="Experiment"),
-                    alt.Tooltip("target:Q", title="Target"),
-                ],
-            )
-        )
-        layers.append(rules)
-
-    return alt.layer(*layers).properties(
-        title="Cross-Experiment: Cumulative Target Successes (mean)", height=380
-    )
-
-
-def build_cross_experiment_metric_chart(
-    experiments: dict[str, list[list[float]]],
-    metric_name: str,
-) -> alt.LayerChart:
-    rows: list[dict] = []
-    for name, per_sim in experiments.items():
-        if not per_sim:
-            continue
-        max_iter = max(len(m) for m in per_sim)
-        padded = np.array(
-            [list(m) + [np.nan] * (max_iter - len(m)) for m in per_sim], dtype=float
-        )
-        mean = np.nanmean(padded, axis=0)
-        std = np.nanstd(padded, axis=0)
-        for it_idx in range(max_iter):
-            rows.append(
-                {
-                    "experiment": name,
-                    "iteration": it_idx + 1,
-                    "mean": float(mean[it_idx]) if not np.isnan(mean[it_idx]) else None,
-                    "low": float(mean[it_idx] - std[it_idx])
-                    if not np.isnan(mean[it_idx])
-                    else None,
-                    "high": float(mean[it_idx] + std[it_idx])
-                    if not np.isnan(mean[it_idx])
-                    else None,
-                }
-            )
-
-    df = pd.DataFrame(rows).dropna()
-    if df.empty:
-        return alt.layer(
-            alt.Chart(pd.DataFrame({"x": [], "y": []})).mark_line()
-        ).properties(title=f"Cross-Experiment: {metric_name} (mean)", height=360)
-
-    band = (
-        alt.Chart(df)
-        .mark_area(opacity=0.15)
-        .encode(
-            x=alt.X("iteration:Q", title="Iteration"),
-            y="low:Q",
-            y2="high:Q",
-            color=alt.Color("experiment:N", title="Experiment"),
-        )
-    )
-    line = (
-        alt.Chart(df)
-        .mark_line(point=True, strokeWidth=2)
-        .encode(
-            x="iteration:Q",
-            y=alt.Y("mean:Q", title=f"{metric_name} (mean)"),
-            color=alt.Color("experiment:N", title="Experiment"),
-            tooltip=[
-                alt.Tooltip("experiment:N", title="Experiment"),
-                alt.Tooltip("iteration:Q", title="Iteration"),
-                alt.Tooltip("mean:Q", title="Mean", format=".4f"),
-                alt.Tooltip("low:Q", title="-1 SD", format=".4f"),
-                alt.Tooltip("high:Q", title="+1 SD", format=".4f"),
-            ],
-        )
-    )
-
-    return alt.layer(band, line).properties(
-        title=f"Cross-Experiment: {metric_name} (mean)", height=380
+def round_axis(n_rounds: int, field: str = "round") -> alt.X:
+    """x channel for campaign rounds: ticks and grid lines on whole rounds only."""
+    return alt.X(
+        f"{field}:Q",
+        title="Round",
+        scale=alt.Scale(domain=[0.5, max(n_rounds, 1) + 0.5], nice=False),
+        axis=alt.Axis(values=list(range(1, n_rounds + 1)), format="d"),
     )
