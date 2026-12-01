@@ -104,7 +104,7 @@ def render_all_datasets_view(
         )
         return
 
-    col_x, col_color, col_metrics = st.columns([1, 1, 3])
+    col_x, col_color, col_metrics, col_datasets = st.columns([1, 1, 2, 2])
     x = col_x.selectbox(
         "x axis", varying, index=varying.index("Encoder") if "Encoder" in varying else 0
     )
@@ -114,6 +114,14 @@ def render_all_datasets_view(
         colors,
         index=colors.index("Surrogate model") if "Surrogate model" in colors else 0,
     )
+
+    all_datasets = sorted({exp.dataset_id.name for exp in experiments})
+    datasets = col_datasets.multiselect("Datasets", all_datasets, default=all_datasets)
+    if not datasets:
+        st.info("Pick at least one dataset.")
+        return
+    experiments = [exp for exp in experiments if exp.dataset_id.name in datasets]
+    surrogates = [exp for exp in experiments if exp.model != "RANDOM"]
 
     # Taken before filtering, so filtered out values keep an empty place
     x_order, color_order = get_values(surrogates, x), get_values(surrogates, color)
