@@ -9,6 +9,9 @@ Mutation generation per default is random sampling from the annotated landscape.
 `generate_candidates` uses proper mutation generation (restricted to annotated variants).
 
 Result JSON filenames are named by the CampaignSettings fingerprint
+
+Each replicate also saves the last round's model under
+RESULTS_DIR/checkpoints/<result name>/seed<N>/ (not for the random baseline)
 """
 
 import json
@@ -213,11 +216,18 @@ def run_experiment(
                 seed,
                 draw_seed,
             )
+        # The random baseline has no model to keep
+        checkpoint_dir = (
+            None
+            if model_type == ActiveLearningModelType.RANDOM
+            else Path(RESULTS_DIR) / "checkpoints" / save_path.stem / f"seed{seed}"
+        )
         result = ActiveLearningEngineeringSimulator(base_config).run_replicate(
             model_type=model_type,
             embedder_name=embedder_name,
             seed=seed,
             show_progress=show_progress,
+            checkpoint_dir=checkpoint_dir,
         )
         result.commits = commits
         results.append(result)

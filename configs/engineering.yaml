@@ -1,4 +1,4 @@
-# Engineering grid, as run for simulation_2026-11-05_results. Fields: biocentral_al_sim.settings.EngineeringGrid
+# Engineering grid, as run for simulation_2026-12-01_results. Fields: biocentral_al_sim.settings.EngineeringGrid
 datasets:
   - combingym_sacas9    #   1_296 variants
   - combingym_mtagbfp2  #   8_192 variants
