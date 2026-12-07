@@ -9,7 +9,6 @@ from typing import ClassVar
 from biocentral_api import (
     ActiveLearningEngineeringCampaignConfig,
     ActiveLearningEngineeringSimulationConfig,
-    ActiveLearningEvaluationSchedule,
     ActiveLearningModelType,
     ActiveLearningScreeningCampaignConfig,
     ActiveLearningScreeningSimulationConfig,
@@ -304,10 +303,6 @@ class ActiveLearningEngineeringSimulator(ActiveLearningSimulator):
             mutation_generation_strategies=[
                 ScheduledStrategy(from_round=1, strategy=strategy.server_strategy())
             ],
-            # Observations only: none of them changes what a campaign does
-            validation_evaluation=ActiveLearningEvaluationSchedule.EVERY_ROUND,
-            landscape_evaluation=ActiveLearningEvaluationSchedule.EVERY_ROUND,
-            keep_final_model=True,
         )
 
     def _campaign_config(
