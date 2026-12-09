@@ -48,7 +48,7 @@ def evaluation_problems(name: str, replicate) -> list[str]:
     result = replicate.simulation_result
     targets = {"candidates", "picked"}
     if replicate.al_campaign_config.model_type != ActiveLearningModelType.RANDOM:
-        targets |= {"validation", "landscape"}
+        targets |= {"train", "validation", "landscape"}
     rounds = range(1, len(result.iteration_results) + 1)
     expected = {(target, round_) for target in targets for round_ in rounds}
     found = {(e.target, e.iteration) for e in result.evaluations}
