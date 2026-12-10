@@ -265,18 +265,16 @@ def compress_reports(run_name: str):
         logger.error("Directory %s not found", RESULTS_DIR)
         return
 
-    json_files = sorted(RESULTS_DIR.glob("*.json"))
+    # An experiment is a directory of replicates; the checkpoints directory holds none
+    experiment_dirs = sorted({path.parent for path in RESULTS_DIR.glob("*/seed*.json")})
     experiments = []
-    # Result files carry no labels, so suggestions are looked up in each dataset's FASTA
+    # Results carry no labels, so suggestions are looked up in each dataset's FASTA
     labels_by_dataset = {}
 
-    for path in json_files:
-        if "compressed_dashboard" in path.name:
-            continue
+    for directory in experiment_dirs:
+        logger.info("Processing %s", directory.name)
 
-        logger.info("Processing %s", path.name)
-
-        multi = ActiveLearningMultipleSimulationResult.from_json(path)
+        multi = ActiveLearningMultipleSimulationResult.from_directory(directory)
         dataset_name = multi.dataset_id()
         embedder_name = multi.embedder_name()
         model_name = multi.model_type().value
@@ -284,7 +282,7 @@ def compress_reports(run_name: str):
         potential_hits = multi.potential_hits()
         if dataset_name not in labels_by_dataset:
             labels_by_dataset[dataset_name] = dataset_labels(dataset_name)
-        check_replicates(multi, labels_by_dataset[dataset_name], path.name)
+        check_replicates(multi, labels_by_dataset[dataset_name], directory.name)
 
         # Prepare data for DashboardExperimentData
         summary = multi.summary()
@@ -333,7 +331,7 @@ def compress_reports(run_name: str):
             single_sims.append(sim_data)
 
         exp_data = DashboardExperimentData(
-            name=path.name,
+            name=directory.name,
             dataset_id=dataset_name,
             embedder=embedder_name,
             model=model_name,

@@ -45,13 +45,7 @@ from biocentral_api import Mutation  # reject Mutation from biotrainer-core
 from biotrainer_core.data_classes import SequenceData
 from pydantic import BaseModel, Field, model_validator
 
-DEFAULT_SEED = 43
-"""Default seed, deliberately not biotrainer's 42 so an explicit seed stays recognisable.
-
-A constant rather than a derived value: CampaignSettings.fingerprint() hashes the seed
-into result file names, so anything date-derived would silently invalidate every
-resumable result once a day.
-"""
+DEFAULT_SEED = 43  # Default seed. Different from biotrainer's 42.
 
 
 class ExtrapolationAxis(str, Enum):

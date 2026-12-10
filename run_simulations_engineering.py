@@ -5,10 +5,11 @@ Usage: uv run python run_simulations_engineering.py configs/engineering.yaml
 
 Starting variants always contain WT plus randomly drawn variants
 
-Result JSON filenames are named by the CampaignSettings fingerprint
+Each experiment's replicates are saved in a directory under RESULTS_DIR, named by the
+CampaignSettings fingerprint (see `ActiveLearningSingleSimulationResult.save`)
 
 Each replicate also saves the last round's model under
-RESULTS_DIR/checkpoints/<result name>/seed<N>/ (not for the random baseline)
+RESULTS_DIR/checkpoints/<result directory>/seed<N>/ (not for the random baseline)
 """
 
 import json
@@ -42,6 +43,8 @@ from biocentral_al_sim.datasets import ALSimulatorDataset
 from biocentral_al_sim.paths import RESULTS_DIR
 from biocentral_al_sim.results import (
     ActiveLearningMultipleSimulationResult,
+    ActiveLearningSingleSimulationResult,
+    replicate_path,
 )
 from biocentral_al_sim.settings import (
     ActiveLearningFixedBaseConfig,
@@ -132,13 +135,13 @@ def starting_set(
     return assignment.train_ids
 
 
-def result_file_name(
+def result_dir_name(
     dataset_id: ALSimulatorDataset,
     embedder_name: str,
     model_type: ActiveLearningModelType,
     settings: EngineeringCampaignSettings,
 ) -> str:
-    """Name of an experiment's result file."""
+    """Name of an experiment's result directory."""
     delta = "_delta" if settings.use_delta_embeddings else ""
     # The fingerprint already separates the arms; the tag is so a directory listing reads
     generated = (
@@ -147,7 +150,7 @@ def result_file_name(
     return (
         f"al_eng_{dataset_id.name}_{embedder_name.replace('/', '-')}"
         f"_{model_type.value}{delta}{generated}"
-        f"_{settings.fingerprint()}.json"
+        f"_{settings.fingerprint()}"
     )
 
 
@@ -168,26 +171,19 @@ def run_experiment(
         commits: Recorded on each replicate this call runs.
 
     Returns:
-        The first `settings.n_replicates` replicates' results, saved under `result_file_name`.
+        The first `settings.n_replicates` replicates' results, saved under `result_dir_name`.
     """
-    Path(RESULTS_DIR).mkdir(parents=True, exist_ok=True)
-    save_path = Path(RESULTS_DIR) / result_file_name(
+    save_dir = Path(RESULTS_DIR) / result_dir_name(
         dataset_id, embedder_name, model_type, settings
     )
-    # Replicate i always runs on seed first_seed + i, so a saved file holds a prefix of them
-    done = (
-        ActiveLearningMultipleSimulationResult.from_json(save_path).simulation_results
-        if save_path.exists()
-        else []
-    )
-    if len(done) >= settings.n_replicates:
-        return ActiveLearningMultipleSimulationResult(done[: settings.n_replicates])
-
-    pool = dataset_id.pool()
-    definition = dataset_id.definition()
-    results = []
-    for replicate in range(len(done), settings.n_replicates):
-        seed = settings.first_seed + replicate
+    # Replicate i always runs on seed first_seed + i
+    seeds = [settings.first_seed + i for i in range(settings.n_replicates)]
+    missing = [seed for seed in seeds if not replicate_path(save_dir, seed).exists()]
+    if missing:
+        pool = dataset_id.pool()
+        definition = dataset_id.definition()
+    for seed in missing:
+        replicate = seed - settings.first_seed
         draw_seed = seed if settings.redraw_start_set else settings.first_seed
         base_config = ActiveLearningFixedBaseConfig(
             dataset_id=dataset_id,
@@ -214,7 +210,7 @@ def run_experiment(
         checkpoint_dir = (
             None
             if model_type == ActiveLearningModelType.RANDOM
-            else Path(RESULTS_DIR) / "checkpoints" / save_path.stem / f"seed{seed}"
+            else Path(RESULTS_DIR) / "checkpoints" / save_dir.name / f"seed{seed}"
         )
         result = ActiveLearningEngineeringSimulator(base_config).run_replicate(
             model_type=model_type,
@@ -224,11 +220,13 @@ def run_experiment(
             checkpoint_dir=checkpoint_dir,
         )
         result.commits = commits
-        results.append(result)
+        # Saved right away, so an interrupted experiment keeps its finished replicates
+        result.save(save_dir)
 
-    multi = ActiveLearningMultipleSimulationResult(done + results)
-    multi.save(save_path)
-    if show_progress:
+    multi = ActiveLearningMultipleSimulationResult(
+        [ActiveLearningSingleSimulationResult.load(save_dir, seed) for seed in seeds]
+    )
+    if show_progress and missing:
         multi.print_stats()
     return multi
 
@@ -371,7 +369,7 @@ def main(
 
     def name_of(combination: Combination) -> str:
         settings, dataset_id, embedder_name, model_type = combination
-        return result_file_name(dataset_id, embedder_name, model_type, settings)
+        return result_dir_name(dataset_id, embedder_name, model_type, settings)
 
     # The health check also warms the cached client before any worker starts
     commits = get_current_commits()

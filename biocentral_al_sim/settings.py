@@ -66,20 +66,19 @@ class CampaignSettings(BaseModel):
         return self.n_iterations * self.n_suggestions_per_iteration
 
     def fingerprint(self) -> str:
-        """Hash fields without `n_replicates`
+        """Hash the fields that differ from their defaults, without `n_replicates`.
 
-        Replicate i always runs on seed `first_seed + i`, so runs
-        differing only in their replicate count share the same result file.
+        Replicate i always runs on seed `first_seed + i`, so runs differing only in
+        their replicate count share the same result directory.
         """
-        payload = self.model_dump_json(exclude={"n_replicates"})
+        payload = self.model_dump_json(exclude={"n_replicates"}, exclude_defaults=True)
         return hashlib.sha256(payload.encode("utf-8")).hexdigest()[:8]
 
 
 class EngineeringCampaignSettings(CampaignSettings):
     """Campaign settings for a simulated engineering campaign.
 
-    A subclass rather than extra fields on CampaignSettings: the fingerprint hashes the
-    fields, so widening the base would rename every existing screening result file.
+    A subclass so that screening settings do not carry engineering-only fields.
     """
 
     # Catch config typos
