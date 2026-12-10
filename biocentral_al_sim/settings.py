@@ -69,7 +69,7 @@ class CampaignSettings(BaseModel):
         """Hash the fields that differ from their defaults, without `n_replicates`.
 
         Replicate i always runs on seed `first_seed + i`, so runs differing only in
-        their replicate count share the same result file.
+        their replicate count share the same result directory.
         """
         payload = self.model_dump_json(exclude={"n_replicates"}, exclude_defaults=True)
         return hashlib.sha256(payload.encode("utf-8")).hexdigest()[:8]
