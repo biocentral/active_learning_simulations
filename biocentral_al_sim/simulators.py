@@ -177,6 +177,7 @@ class ActiveLearningSimulator(ABC):
             "seed": seed,
         }
 
+    # TODO move to server
     @staticmethod
     def _save_final_model(
         result: ActiveLearningScreeningSimulationResult, directory: Path
