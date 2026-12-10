@@ -93,15 +93,15 @@ def run(results_dir: Path, jobs: int) -> int:
         jobs=jobs,
     )
 
-    files = sorted(results_dir.glob("al_eng_*.json"))
+    experiments = sorted(results_dir.glob("al_eng_*"))
     # Per candidate source: onehot x 3 models, esm2-8M x 2 learned models, x 2 deltas.
     expected = 2 * (3 + 2 + 2)
     problems = []
-    if len(files) != expected:
-        problems.append(f"expected {expected} result files, found {len(files)}")
+    if len(experiments) != expected:
+        problems.append(f"expected {expected} experiments, found {len(experiments)}")
     budget = SMOKE.max_labels_budget
-    for path in files:
-        result = ActiveLearningMultipleSimulationResult.from_json(path)
+    for path in experiments:
+        result = ActiveLearningMultipleSimulationResult.from_directory(path)
         replicates = result.simulation_results
         if len(replicates) != SMOKE.n_replicates:
             problems.append(f"{path.name}: {len(replicates)} replicates")
@@ -111,7 +111,7 @@ def run(results_dir: Path, jobs: int) -> int:
                 problems.append(f"{path.name}: measured {measured} of {budget}")
             problems += evaluation_problems(path.name, replicate)
             problems += checkpoint_problems(
-                path.name, replicate, results_dir / "checkpoints" / path.stem
+                path.name, replicate, results_dir / "checkpoints" / path.name
             )
 
     for problem in problems:
@@ -119,7 +119,9 @@ def run(results_dir: Path, jobs: int) -> int:
     if status or problems:
         logger.error("Smoke test FAILED; results kept in %s", results_dir)
         return 1
-    logger.info("Smoke test passed: %d experiments in %s", len(files), results_dir)
+    logger.info(
+        "Smoke test passed: %d experiments in %s", len(experiments), results_dir
+    )
     return 0
 
 
