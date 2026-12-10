@@ -41,6 +41,9 @@ def campaign_setup(ssr: ActiveLearningSingleSimulationResult) -> DashboardCampai
         hit_percentile=config.hit_percentile,
         generate_candidates=generate_candidates,
         n_substitutions=config.n_substitutions if generate_candidates else None,
+        n_candidates_per_iteration=(
+            config.n_candidates_per_iteration if engineering else None
+        ),
         use_delta_embeddings=engineering
         and ssr.al_campaign_config.use_delta_embeddings,
     )

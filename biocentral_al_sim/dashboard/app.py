@@ -36,8 +36,9 @@ def _render_single_dataset(
 ) -> None:
     with setup_filters:
         same_throughput = filter_by(exps, "Throughput")
+        same_source = filter_by(same_throughput, "Candidate generation")
         subset = filter_by(
-            filter_by(same_throughput, "Candidate generation"), "Delta embeddings"
+            filter_by(same_source, "Candidates per round"), "Delta embeddings"
         )
 
     main_tabs = st.tabs(
