@@ -329,6 +329,8 @@ def _progress() -> Progress:
 def main(
     settings: list[EngineeringCampaignSettings],
     datasets: list[ALSimulatorDataset],
+    embedders: list[CommonEmbedder],
+    model_types: list[ActiveLearningModelType],
     jobs: int = 1,
 ) -> int:
     """Run each campaign setting on every dataset, embedder and model type, skipping saved results.
@@ -336,17 +338,20 @@ def main(
     Args:
         settings: Campaign settings to run.
         datasets: Datasets to run.
+        embedders: Embedders to run.
+        model_types: Surrogate models to run.
         jobs: Experiments run concurrently.
 
     Returns:
         Exit code: 0 if every experiment succeeded, 1 otherwise.
     """
+    embedder_names = [embedder.value for embedder in embedders]
     combinations = [
         (settings, dataset_id, embedder_name, model_type)
         for settings in settings
         for dataset_id in datasets
-        for embedder_name in EMBEDDERS
-        for model_type in MODEL_TYPES
+        for embedder_name in embedder_names
+        for model_type in model_types
         # Delta embeddings add nothing for the baseline embedders
         if not (settings.use_delta_embeddings and embedder_name in BASELINE_EMBEDDERS)
         and (
@@ -460,4 +465,12 @@ if __name__ == "__main__":
             grid.throughputs, grid.delta_embeddings, grid.generate_candidates
         )
     ]
-    raise SystemExit(main(variants, datasets=grid.datasets, jobs=grid.jobs))
+    raise SystemExit(
+        main(
+            variants,
+            datasets=grid.datasets,
+            embedders=grid.embedders,
+            model_types=grid.model_types,
+            jobs=grid.jobs,
+        )
+    )
