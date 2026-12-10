@@ -8,6 +8,7 @@ from biocentral_vis import BiocentralChart
 
 from ...dashboard_models import DashboardCampaignSetup, DashboardExperimentData
 from ...datasets import ALSimulatorDataset
+from ...paths import PROJECTIONS_DIR
 from ..data import load_pool, load_projection
 from ..frames import build_seed_rounds_frame, extract_unique_hits, get_round_errors
 from ..plots import (
@@ -254,11 +255,16 @@ def render_single_campaign_tab(
     _render_header(exp)
 
     # Engineering landscapes are too large to project
-    projection_result = (
-        load_projection(dataset_id=exp.dataset_id, embedder_name=exp.embedder)
-        if exp.dataset_id in ALSimulatorDataset.screening()
-        else None
-    )
+    projection_result = None
+    if exp.dataset_id in ALSimulatorDataset.screening():
+        projection_result = load_projection(
+            dataset_id=exp.dataset_id, embedder_name=exp.embedder
+        )
+        if projection_result is None:
+            st.warning(
+                f"No projection of {exp.dataset_id.name} with {get_encoder_label(exp.embedder)} "
+                f"found in `{PROJECTIONS_DIR}`."
+            )
     sub_tabs = st.tabs(["All replicates", "Single replicate"])
     with sub_tabs[0]:
         _render_simulations_aggregate(exp, error_metric, projection_result)
