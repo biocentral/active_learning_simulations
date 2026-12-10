@@ -7,6 +7,15 @@ datasets:
   - combingym_creilov   # 165_428 variants
   - flip2_trpb          # 159_129 variants once restricted
   - flip2_nucb          #   2_088 variants once restricted
+embedders:
+  - one_hot_encoding
+  - length_embedder
+  - random_embedder
+  - blosum62
+  - esm2_8m
+  - esm2_650m
+  - prott5
+model_types: [RANDOM, GAUSSIAN_PROCESS, FNN_MCD]
 throughputs:
   # "low"
   - {n_start: 10, n_suggestions_per_round: 5, n_rounds: 8}

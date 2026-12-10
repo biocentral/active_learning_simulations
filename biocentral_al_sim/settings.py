@@ -5,7 +5,12 @@ from enum import Enum
 from pathlib import Path
 
 import yaml
-from biocentral_api import ActiveLearningOptimizationMode, SequenceData
+from biocentral_api import (
+    ActiveLearningModelType,
+    ActiveLearningOptimizationMode,
+    CommonEmbedder,
+    SequenceData,
+)
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from .datasets import ALSimulatorDataset
@@ -130,7 +135,7 @@ class Throughput(BaseModel):
 
 class EngineeringGrid(BaseModel):
     """Engineering experiment grid: every combination of throughput, delta embeddings and
-    candidate source, run on each dataset."""
+    candidate source, run on each dataset, embedder and model type."""
 
     model_config = ConfigDict(extra="forbid")
 
@@ -138,6 +143,14 @@ class EngineeringGrid(BaseModel):
         min_length=1, description="Engineering datasets, by enum name"
     )
     throughputs: list[Throughput] = Field(min_length=1, description="Budgets to run")
+    embedders: list[CommonEmbedder] = Field(
+        min_length=1, description="Embedders, by enum name"
+    )
+    model_types: list[ActiveLearningModelType] = Field(
+        min_length=1,
+        description="Surrogate models. The random model ignores its embedder, so it "
+        "runs once, on one-hot encoding, and only if that is among the embedders.",
+    )
     redraw_start_set: bool = Field(
         default=True,
         description="Draw a fresh starting set per replicate. False shares one across "
@@ -177,6 +190,11 @@ class EngineeringGrid(BaseModel):
     @classmethod
     def _datasets_by_name(cls, names: list[str]) -> list[ALSimulatorDataset]:
         return _by_name(names, ALSimulatorDataset.engineering(), "datasets")
+
+    @field_validator("embedders", mode="before")
+    @classmethod
+    def _embedders_by_name(cls, names: list[str]) -> list[CommonEmbedder]:
+        return _by_name(names, list(CommonEmbedder), "embedders")
 
 
 class ScreeningGrid(BaseModel):
