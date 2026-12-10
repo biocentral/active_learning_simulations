@@ -13,7 +13,11 @@ from biocentral_api import ActiveLearningModelType, CommonEmbedder
 import run_simulations_engineering as grid
 from biocentral_al_sim.datasets import ALSimulatorDataset
 from biocentral_al_sim.results import ActiveLearningMultipleSimulationResult
-from biocentral_al_sim.settings import CampaignSettings
+from biocentral_al_sim.settings import (
+    CampaignSettings,
+    SampleAroundMeasured,
+    SampleFromPool,
+)
 
 logger = logging.getLogger("smoke_test_engineering")
 
@@ -24,18 +28,19 @@ SMOKE = CampaignSettings(
     n_replicates=1,
 )
 EMBEDDERS = [CommonEmbedder.ONE_HOT_ENCODING, CommonEmbedder.ESM2_8M]
-N_CANDIDATES = 100
+STRATEGIES = [
+    SampleFromPool(n_candidates_per_iteration=100),
+    SampleAroundMeasured(n_candidates_per_iteration=100),
+]
 
 
 def run(results_dir: Path, jobs: int) -> int:
     # main() reads this module global at call time.
     grid.RESULTS_DIR = results_dir
     variants = [
-        grid.engineering_settings(SMOKE, delta, generated, 1).model_copy(
-            update={"n_candidates_per_iteration": N_CANDIDATES}
-        )
+        grid.engineering_settings(SMOKE, delta, strategy)
         for delta in (False, True)
-        for generated in (False, True)
+        for strategy in STRATEGIES
     ]
 
     status = grid.main(

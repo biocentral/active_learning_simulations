@@ -3,6 +3,7 @@ from __future__ import annotations
 import hashlib
 from enum import Enum
 from pathlib import Path
+from typing import Annotated, ClassVar, Literal
 
 import yaml
 from biocentral_api import (
@@ -81,6 +82,9 @@ class EngineeringCampaignSettings(CampaignSettings):
     fields, so widening the base would rename every existing screening result file.
     """
 
+    # Catch config typos
+    model_config = ConfigDict(extra="forbid")
+
     n_candidates_per_iteration: int = Field(
         default=1000, description="Unlabelled landscape variants scored per round"
     )
@@ -133,9 +137,52 @@ class Throughput(BaseModel):
         )
 
 
+class MutationGenerationStrategyBase(BaseModel):
+    """How to suggest mutations for surrogate model to score."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    # TOOD get rid of this workaround as soon as possible when restructuring mutation generation on server
+    generate_candidates: ClassVar[bool] = False
+    n_candidates_per_iteration: int = Field(
+        default=1000, ge=1, description="Unlabelled variants scored per round"
+    )
+
+    def settings_fields(self) -> dict:
+        """Fields of `EngineeringCampaignSettings` that realize this strategy."""
+        return self.model_dump(exclude={"kind"}) | {
+            "generate_candidates": self.generate_candidates
+        }
+
+
+class SampleFromPool(MutationGenerationStrategyBase):
+    """Randomly draw candidates from landscape."""
+
+    kind: Literal["sample_from_pool"] = "sample_from_pool"
+
+
+# TODO make this more expressive
+class SampleAroundMeasured(MutationGenerationStrategyBase):
+    """Randomly add `n_substitutions` to already revealed sequences"""
+
+    kind: Literal["sample_around_measured"] = "sample_around_measured"
+    generate_candidates: ClassVar[bool] = True
+    n_substitutions: int = Field(
+        default=1,
+        ge=1,
+        description="Substitutions each candidate carries against the sequence it is "
+        "generated from",
+    )
+
+
+MutationGenerationStrategy = Annotated[
+    SampleFromPool | SampleAroundMeasured, Field(discriminator="kind")
+]
+
+
 class EngineeringGrid(BaseModel):
     """Engineering experiment grid: every combination of throughput, delta embeddings and
-    candidate source, run on each dataset, embedder and model type."""
+    mutation generation strategy, run on each dataset, embedder and model type."""
 
     model_config = ConfigDict(extra="forbid")
 
@@ -167,16 +214,10 @@ class EngineeringGrid(BaseModel):
         description="Subtract the wildtype embedding from each variant embedding. "
         "Skipped for baseline embedders, which the server rejects.",
     )
-    generate_candidates: list[bool] = Field(
-        default=[False],
+    mutation_generation_strategies: list[MutationGenerationStrategy] = Field(
+        default=[SampleFromPool()],
         min_length=1,
-        description="False draws candidates from the landscape at random, True "
-        "mutates variants already measured",
-    )
-    n_substitutions: int = Field(
-        default=1,
-        ge=1,
-        description="Number of substitutions to add to measured sequences each round",
+        description="How each round's candidates are chosen, by `kind`",
     )
     jobs: int = Field(
         default=1,

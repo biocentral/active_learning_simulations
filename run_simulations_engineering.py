@@ -5,9 +5,6 @@ Usage: uv run python run_simulations_engineering.py configs/engineering.yaml
 
 Starting variants always contain WT plus randomly drawn variants
 
-Mutation generation per default is random sampling from the annotated landscape.
-`generate_candidates` uses proper mutation generation (restricted to annotated variants).
-
 Result JSON filenames are named by the CampaignSettings fingerprint
 """
 
@@ -48,6 +45,7 @@ from biocentral_al_sim.settings import (
     CampaignSettings,
     EngineeringCampaignSettings,
     EngineeringGrid,
+    MutationGenerationStrategy,
     load_grid,
 )
 from biocentral_al_sim.simulators import (
@@ -96,16 +94,12 @@ RANDOM_BASELINE_EMBEDDER = CommonEmbedder.ONE_HOT_ENCODING.value
 def engineering_settings(
     settings: CampaignSettings,
     use_delta_embeddings: bool,
-    generate_candidates: bool,
-    n_substitutions: int,
+    strategy: MutationGenerationStrategy,
 ) -> EngineeringCampaignSettings:
-    # Don't hash n_substitutions into pool campaign filenames, where it doesn't matter
-    generated = {"n_substitutions": n_substitutions} if generate_candidates else {}
     return EngineeringCampaignSettings(
         **settings.model_dump(),
         use_delta_embeddings=use_delta_embeddings,
-        generate_candidates=generate_candidates,
-        **generated,
+        **strategy.settings_fields(),
     )
 
 
@@ -458,11 +452,10 @@ if __name__ == "__main__":
                 redraw_start_set=grid.redraw_start_set, **replicates
             ),
             delta,
-            generated,
-            grid.n_substitutions,
+            strategy,
         )
-        for throughput, delta, generated in product(
-            grid.throughputs, grid.delta_embeddings, grid.generate_candidates
+        for throughput, delta, strategy in product(
+            grid.throughputs, grid.delta_embeddings, grid.mutation_generation_strategies
         )
     ]
     raise SystemExit(
