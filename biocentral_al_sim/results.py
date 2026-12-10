@@ -4,8 +4,6 @@ import json
 from pathlib import Path
 from typing import ClassVar
 
-import altair as alt
-import numpy as np
 from biocentral_api import (
     ActiveLearningEngineeringCampaignConfig,
     ActiveLearningEngineeringSimulationConfig,
@@ -135,53 +133,6 @@ class ActiveLearningSingleSimulationResult:
         measured = self.n_measured()
         return self.n_hits_found() / measured if measured else None
 
-    @staticmethod
-    def _print_stats(result: ActiveLearningScreeningSimulationResult):
-        print("Simulation campaign stats:")
-        print(f"Simulation stop reasons: {result.stop_reasons}")
-        print(f"Total number of iterations: {len(result.iteration_results or [])}")
-        print(
-            f"Metrics for all masked data points per iteration: {result.iteration_metrics_total}"
-        )
-        print(
-            f"Metrics for suggested data points per iteration: {result.iteration_metrics_suggestions}"
-        )
-        print(
-            f"Number of hits over iterations: {list(map(len, result.iteration_hits or []))}"
-        )
-        filtered_results_suggestions = [
-            next(
-                (sugg for sugg in res.results if sugg.entity_id in res.suggestions),
-                None,
-            )
-            for res in result.iteration_results or []
-        ]
-        if any(sugg is not None for sugg in filtered_results_suggestions):
-            print(
-                f"Iteration result for top suggestion: {filtered_results_suggestions}"
-            )
-
-    def _compose_layout(self, charts: dict) -> alt.VConcatChart:
-        top = alt.hconcat(charts["metric_evolution"], charts["n_hits"])
-        bottom_charts = [charts["consecutive_failures"]]
-        if "suggested_labels" in charts:
-            bottom_charts.append(charts["suggested_labels"])
-        bottom = alt.hconcat(*bottom_charts)
-        return alt.vconcat(top, bottom).resolve_scale(color="independent")
-
-    def visualize(self, save_path: Path | None = None) -> Path:
-        self._print_stats(self.simulation_result)
-        charts = self.build_altair_charts()
-        layout = self._compose_layout(charts)
-
-        if save_path is None:
-            save_path = Path(f"{self.simulation_result.campaign_name}_single.png")
-        save_path = Path(save_path)
-        save_path.parent.mkdir(parents=True, exist_ok=True)
-        layout.save(str(save_path), ppi=144)
-        print(f"Saved single-simulation plot to {save_path}")
-        return save_path
-
     def label(self) -> str:
         seed = self.al_campaign_config.seed
         model_type = getattr(
@@ -189,77 +140,10 @@ class ActiveLearningSingleSimulationResult:
             "value",
             self.al_campaign_config.model_type,
         )
-        return f"seed={seed} | {model_type} | success={self.is_success()}"
-
-    def build_altair_charts(self):
-        """Build interactive Altair charts mirroring `_visualize_results()`.
-
-        Returns a dict keyed by chart name. The 'suggested_labels' key is
-        only present for DISCRETE optimization mode.
-        """
-        from . import plots as al_plots
-
-        result = self.simulation_result
-        is_discrete = (
-            self.al_campaign_config.optimization_mode
-            == ActiveLearningOptimizationMode.DISCRETE
-        )
-        metric_name = "Accuracy" if is_discrete else "MAE"
-
-        n_rounds_candidates = [
-            len(getattr(result, "iteration_results", []) or []),
-            len(getattr(result, "iteration_metrics_total", []) or []),
-            len(getattr(result, "iteration_metrics_suggestions", []) or []),
-            len(getattr(result, "iteration_hits", []) or []),
-            len(getattr(result, "iteration_consecutive_failures", []) or []),
-        ]
-        n_rounds = max(n_rounds_candidates) if any(n_rounds_candidates) else 0
-
-        iteration_metrics_total = [
-            m.mean for m in (result.iteration_metrics_total or [])[:n_rounds]
-        ]
-        iteration_metrics_suggestions = [
-            m.mean for m in (result.iteration_metrics_suggestions or [])[:n_rounds]
-        ]
-        iteration_hits = (result.iteration_hits or [])[:n_rounds]
-        n_iteration_hits = list(map(len, iteration_hits))
-        iteration_consecutive_failures = (result.iteration_consecutive_failures or [])[
-            :n_rounds
-        ]
-        iteration_results = (result.iteration_results or [])[:n_rounds]
-
-        charts = {
-            "metric_evolution": al_plots.build_metric_evolution_chart(
-                iteration_metrics_total=list(iteration_metrics_total),
-                iteration_metrics_suggestions=list(iteration_metrics_suggestions),
-                n_iteration_hits=n_iteration_hits,
-                metric_name=metric_name,
-            ),
-            "n_hits": al_plots.build_n_hits_chart(
-                n_iteration_hits=n_iteration_hits,
-            ),
-            "consecutive_failures": al_plots.build_consecutive_failures_chart(
-                iteration_consecutive_failures=list(iteration_consecutive_failures),
-                stop_reasons=list(result.stop_reasons or []),
-            ),
-        }
-
-        if is_discrete:
-            id2label = {
-                dp.seq_id: dp.label for dp in self.al_simulation_config.simulation_data
-            }
-            iteration_suggestions = [list(ir.suggestions) for ir in iteration_results]
-            unique_labels = sorted(
-                {dp.label for dp in self.al_simulation_config.simulation_data}
-            )
-            charts["suggested_labels"] = al_plots.build_suggested_labels_chart(
-                iteration_suggestions=iteration_suggestions,
-                id2label=id2label,
-                unique_labels=unique_labels,
-                optimization_targets=self.al_campaign_config.discrete_targets,
-            )
-
-        return charts
+        label = f"seed={seed} | {model_type}"
+        if self.al_simulation_config.stopping_config.n_hits is None:
+            return label
+        return f"{label} | success={self.is_success()}"
 
 
 class ActiveLearningScreeningSingleSimulationResult(
@@ -345,18 +229,6 @@ class ActiveLearningMultipleSimulationResult:
     def potential_hits(self) -> list[str]:
         return self.simulation_results[0].simulation_result.potential_hits
 
-    def get_best_simulation(self):
-        return max(
-            self.simulation_results,
-            key=lambda ssr: list(map(len, ssr.simulation_result.iteration_hits)),
-        )
-
-    def get_worst_simulation(self):
-        return min(
-            self.simulation_results,
-            key=lambda ssr: list(map(len, ssr.simulation_result.iteration_hits)),
-        )
-
     def get_aggregated_hits(self):
         return sum(
             [
@@ -398,101 +270,6 @@ class ActiveLearningMultipleSimulationResult:
             f"Mean hits: {sum(hits) / len(hits):.1f} of {sum(measured) / len(measured):.0f} "
             f"measured | mean hit rate: {'n/a' if rate is None else f'{rate:.2%}'}"
         )
-
-    def _compose_layout(self, charts: dict) -> alt.HConcatChart:
-        return alt.hconcat(
-            charts["performance_summary"],
-            charts["mean_cumulative_successes"],
-            charts["mean_metric_evolution"],
-        ).resolve_scale(color="independent")
-
-    def visualize(self, save_path: Path | None = None) -> Path:
-        self.print_stats()
-        print("Visualizing aggregated results across multiple simulations...")
-        charts = self.build_altair_charts()
-        layout = self._compose_layout(charts)
-
-        if save_path is None:
-            save_path = Path("multi_sim.png")
-        save_path = Path(save_path)
-        save_path.parent.mkdir(parents=True, exist_ok=True)
-        layout.save(str(save_path), ppi=144)
-        print(f"Saved multi-simulation plot to {save_path}")
-
-        stem = save_path.stem
-        worst_path = save_path.with_name(f"{stem}_worst.png")
-        best_path = save_path.with_name(f"{stem}_best.png")
-
-        print("Visualizing worst simulation...")
-        self.get_worst_simulation().visualize(save_path=worst_path)
-        print("Visualizing best simulation...")
-        self.get_best_simulation().visualize(save_path=best_path)
-        return save_path
-
-    def build_altair_charts(self):
-        """Build interactive Altair charts mirroring `_visualize()`.
-
-        Returns a dict with keys: 'performance_summary',
-        'mean_cumulative_successes', 'mean_metric_evolution'.
-        """
-        from . import plots as al_plots
-
-        is_discrete = (
-            self.simulation_results[0].al_campaign_config.optimization_mode
-            == ActiveLearningOptimizationMode.DISCRETE
-        )
-        metric_name = "Accuracy" if is_discrete else "MAE"
-
-        per_sim_n_hits = [
-            list(map(len, ssr.simulation_result.iteration_hits or []))
-            for ssr in self.simulation_results
-        ]
-        per_sim_metrics_total = [
-            [m.mean for m in ssr.simulation_result.iteration_metrics_total or []]
-            for ssr in self.simulation_results
-        ]
-        per_sim_is_success = [ssr.is_success() for ssr in self.simulation_results]
-
-        n_hits_threshold = self.simulation_results[
-            0
-        ].al_simulation_config.stopping_config.n_hits or int(
-            np.inf
-        )  # No threshold if it was None
-        max_iterations = max((len(m) for m in per_sim_metrics_total), default=0)
-        success_count = sum(1 for s in per_sim_is_success if s)
-
-        convergence_iterations, _, _ = al_plots._compute_convergence_stats(
-            per_sim_n_hits=per_sim_n_hits,
-            n_hits_threshold=n_hits_threshold,
-        )
-
-        best = self.get_best_simulation()
-        worst = self.get_worst_simulation()
-
-        return {
-            "performance_summary": al_plots.build_performance_summary_chart(
-                success_count=success_count,
-                total_runs=len(self.simulation_results),
-                convergence_iterations=convergence_iterations,
-                max_iterations=max_iterations,
-            ),
-            "mean_cumulative_successes": al_plots.build_mean_cumulative_successes_chart(
-                per_sim_n_hits=per_sim_n_hits,
-                per_sim_is_success=per_sim_is_success,
-                target_threshold=n_hits_threshold,
-            ),
-            "mean_metric_evolution": al_plots.build_mean_metric_evolution_chart(
-                per_sim_metrics_total=per_sim_metrics_total,
-                best_run_metrics=[
-                    m.mean for m in best.simulation_result.iteration_metrics_total or []
-                ],
-                worst_run_metrics=[
-                    m.mean
-                    for m in worst.simulation_result.iteration_metrics_total or []
-                ],
-                metric_name=metric_name,
-            ),
-        }
 
     def summary(self) -> dict:
         """Return a small dict of summary values for the dashboard header."""
