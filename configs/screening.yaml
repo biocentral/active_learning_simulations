@@ -1,0 +1,12 @@
+# Screening grid. Fields: biocentral_al_sim.settings.ScreeningGrid
+datasets:
+  - meltome_maximize
+  - meltome_minimize
+  - scl
+  - amylase
+  - phot
+  - exotox
+throughputs:
+  # As in the original run_simulations_v1.py: 50 labels, stopping early at 10 hits or 5 failed rounds
+  - {n_start: 10, n_suggestions_per_round: 5, n_rounds: 10, stop_at_n_hits: 10, stop_after_failed_rounds: 5}
+n_replicates: 5
