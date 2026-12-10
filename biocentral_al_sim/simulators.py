@@ -182,6 +182,7 @@ class ActiveLearningSimulator(ABC):
             "seed": seed,
         }
 
+    # TODO move to biocentral_python
     @staticmethod
     def _save_final_model(
         result: ActiveLearningScreeningSimulationResult, directory: Path
