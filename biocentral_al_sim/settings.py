@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import hashlib
+from enum import Enum
 from pathlib import Path
 
 import yaml
@@ -175,7 +176,7 @@ class EngineeringGrid(BaseModel):
     @field_validator("datasets", mode="before")
     @classmethod
     def _datasets_by_name(cls, names: list[str]) -> list[ALSimulatorDataset]:
-        return _datasets_by_name(names, ALSimulatorDataset.engineering())
+        return _by_name(names, ALSimulatorDataset.engineering(), "datasets")
 
 
 class ScreeningGrid(BaseModel):
@@ -196,16 +197,16 @@ class ScreeningGrid(BaseModel):
     @field_validator("datasets", mode="before")
     @classmethod
     def _datasets_by_name(cls, names: list[str]) -> list[ALSimulatorDataset]:
-        return _datasets_by_name(names, ALSimulatorDataset.screening())
+        return _by_name(names, ALSimulatorDataset.screening(), "datasets")
 
 
-def _datasets_by_name(
-    names: list[str], choices: list[ALSimulatorDataset]
-) -> list[ALSimulatorDataset]:
-    """Map case-insensitive enum names to datasets, allowing only `choices`."""
-    valid = {dataset.name.lower(): dataset for dataset in choices}
+def _by_name[EnumT: Enum](
+    names: list[str], choices: list[EnumT], kind: str
+) -> list[EnumT]:
+    """Map case-insensitive enum names to members, allowing only `choices`."""
+    valid = {choice.name.lower(): choice for choice in choices}
     if unknown := [name for name in names if str(name).lower() not in valid]:
-        raise ValueError(f"unknown datasets {unknown}, choose from {[*valid]}")
+        raise ValueError(f"unknown {kind} {unknown}, choose from {[*valid]}")
     return [valid[str(name).lower()] for name in names]
 
 
