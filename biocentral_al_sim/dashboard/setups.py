@@ -79,6 +79,11 @@ DIMENSIONS: dict[str, Dimension] = {
         help="Pool: random unseen variants of the landscape. Generated: mutants of the "
         "variants measured so far.",
     ),
+    "Candidates per round": Dimension(
+        lambda exp: str(exp.setup.n_candidates_per_iteration or "n/a"),
+        lambda exp: exp.setup.n_candidates_per_iteration or 0,
+        help="Unlabelled variants scored each round",
+    ),
     "Delta embeddings": Dimension(
         lambda exp: "On" if exp.setup.use_delta_embeddings else "Off",
         lambda exp: exp.setup.use_delta_embeddings,

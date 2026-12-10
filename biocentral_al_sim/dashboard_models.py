@@ -40,6 +40,10 @@ class DashboardCampaignSetup(BaseModel):
         ...,
         description="Substitutions added per generated candidate, None for pool candidates",
     )
+    n_candidates_per_iteration: int | None = Field(
+        ...,
+        description="Unlabelled variants scored per round, None for screening campaigns",
+    )
     use_delta_embeddings: bool = Field(
         ...,
         description="Whether the wild-type embedding was subtracted from each variant "
