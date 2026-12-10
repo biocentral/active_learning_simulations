@@ -6,12 +6,18 @@ import streamlit as st
 from biocentral_api import ProjectionResult
 from biocentral_vis import BiocentralChart
 
-from ... import plots as al_plots
 from ...dashboard_models import DashboardCampaignSetup, DashboardExperimentData
 from ...datasets import ALSimulatorDataset
 from ..data import load_pool, load_projection
 from ..frames import build_seed_rounds_frame, extract_unique_hits, get_round_errors
-from ..plots import build_replicate_rounds_chart, draw
+from ..plots import (
+    build_consecutive_failures_chart,
+    build_n_hits_chart,
+    build_performance_summary_chart,
+    build_replicate_rounds_chart,
+    compute_convergence_stats,
+    draw,
+)
 from ..setups import ENCODER_LABELS, get_encoder_label
 
 
@@ -42,11 +48,11 @@ def _render_simulations_aggregate(
         success_count = sum(1 for s in exp.per_sim_is_success if s)
         st.metric("Success rate", f"{success_count / total_sims:.1%}")
 
-        convergence_iterations, _, _ = al_plots._compute_convergence_stats(
+        convergence_iterations, _, _ = compute_convergence_stats(
             per_sim_n_hits=exp.per_sim_n_hits,
             n_hits_threshold=threshold,
         )
-        perf_summary_chart = al_plots.build_performance_summary_chart(
+        perf_summary_chart = build_performance_summary_chart(
             success_count=success_count,
             total_runs=total_sims,
             convergence_iterations=convergence_iterations,
@@ -127,13 +133,13 @@ def _render_single_simulation(
     col_left, col_right = st.columns(2)
     with col_left:
         draw(
-            al_plots.build_n_hits_chart(n_iteration_hits=n_iteration_hits),
+            build_n_hits_chart(n_iteration_hits=n_iteration_hits),
             width="stretch",
             key=f"hits_{seed}",
         )
     with col_right:
         draw(
-            al_plots.build_consecutive_failures_chart(
+            build_consecutive_failures_chart(
                 iteration_consecutive_failures=sim_data.iteration_consecutive_failures,
                 stop_reasons=stop_reasons,
             ),

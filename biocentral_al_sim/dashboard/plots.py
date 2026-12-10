@@ -2,14 +2,13 @@
 
 from __future__ import annotations
 
+import re
 from collections import Counter
 
 import altair as alt
 import numpy as np
 import polars as pl
 import streamlit as st
-
-from ..plots import round_axis
 
 # Thousands and up with an SI prefix, e.g. 2k; smaller values keep their default label
 _AXIS_LABEL = "abs(datum.value) >= 1000 ? format(datum.value, '~s') : datum.label"
@@ -41,6 +40,16 @@ def draw(
             labelColor="black", titleColor="black"
         ).configure_header(labelColor="black", titleColor="black")
     st.altair_chart(chart.configure_axis(**axis), **kwargs)
+
+
+def round_axis(n_rounds: int, field: str = "round") -> alt.X:
+    """x channel for campaign rounds: ticks and grid lines on whole rounds only."""
+    return alt.X(
+        f"{field}:Q",
+        title="Round",
+        scale=alt.Scale(domain=[0.5, max(n_rounds, 1) + 0.5], nice=False),
+        axis=alt.Axis(values=list(range(1, n_rounds + 1)), format="d"),
+    )
 
 
 # Dashed reference lines (random model, perfect calibration), each with a legend entry
@@ -582,6 +591,195 @@ def build_calibration_chart(
     )
 
 
+def _extract_consecutive_failures_threshold(
+    stop_reasons: list[str] | None,
+) -> int | None:
+    if not stop_reasons:
+        return None
+    for reason in stop_reasons:
+        if "consecutive failures" in reason.lower():
+            match = re.search(r"\((\d+)\)", reason)
+            if match:
+                return int(match.group(1))
+    return None
+
+
+def compute_convergence_stats(
+    per_sim_n_hits: list[list[int]],
+    n_hits_threshold: int | None,
+) -> tuple[list[int], float | None, float | None]:
+    if n_hits_threshold is None:
+        return [], None, None
+    convergence_iterations: list[int] = []
+    for successes in per_sim_n_hits:
+        if not successes:
+            continue
+        cumsum = np.cumsum(successes)
+        converged_at = np.where(cumsum >= n_hits_threshold)[0]
+        if len(converged_at) > 0:
+            convergence_iterations.append(int(converged_at[0]) + 1)
+    if not convergence_iterations:
+        return convergence_iterations, None, None
+    return (
+        convergence_iterations,
+        float(np.mean(convergence_iterations)),
+        float(np.std(convergence_iterations)),
+    )
+
+
+def build_n_hits_chart(n_iteration_hits: list[int]) -> alt.Chart:
+    """Cumulative hits per round."""
+    n_rounds = len(n_iteration_hits or [])
+    df = pl.DataFrame(
+        {
+            "round": range(1, n_rounds + 1),
+            "cumulative": np.cumsum(n_iteration_hits or []).astype(int),
+        }
+    )
+    return (
+        alt.Chart(df)
+        .mark_line(point=True, color="#1b7837", strokeWidth=2)
+        .encode(
+            x=round_axis(n_rounds),
+            y=alt.Y("cumulative:Q", title="Hits"),
+            tooltip=[
+                alt.Tooltip("round:Q", title="Round"),
+                alt.Tooltip("cumulative:Q", title="Hits"),
+            ],
+        )
+        .properties(title="Hits", height=320)
+    )
+
+
+def build_consecutive_failures_chart(
+    iteration_consecutive_failures: list[int],
+    stop_reasons: list[str] | None,
+) -> alt.LayerChart:
+    """Rounds in a row without a hit, at the end of each round."""
+    failures = iteration_consecutive_failures or []
+    df = pl.DataFrame({"round": range(1, len(failures) + 1), "failures": failures})
+
+    step = (
+        alt.Chart(df)
+        .mark_line(interpolate="step-after", color="#d7301f", strokeWidth=2, point=True)
+        .encode(
+            x=round_axis(len(failures)),
+            y=alt.Y("failures:Q", title="Consecutive failures"),
+            tooltip=[
+                alt.Tooltip("round:Q", title="Round"),
+                alt.Tooltip("failures:Q", title="Consecutive failures"),
+            ],
+        )
+    )
+    layers: list[alt.Chart] = [step]
+
+    threshold = _extract_consecutive_failures_threshold(stop_reasons)
+    if threshold is not None:
+        rule_df = pl.DataFrame(
+            {"y": [threshold], "label": [f"Threshold ({threshold})"]}
+        )
+        rule = (
+            alt.Chart(rule_df)
+            .mark_rule(color="#990000", strokeDash=[6, 4])
+            .encode(y="y:Q", tooltip=["label:N"])
+        )
+        layers.append(rule)
+
+    return alt.layer(*layers).properties(title="Consecutive Failures", height=320)
+
+
+def build_performance_summary_chart(
+    success_count: int,
+    total_runs: int,
+    convergence_iterations: list[int],
+    max_iterations: int,
+) -> alt.Chart:
+    success_rate = (success_count / total_runs * 100.0) if total_runs > 0 else 0.0
+    failure_rate = 100.0 - success_rate
+
+    if convergence_iterations:
+        avg_conv = float(np.mean(convergence_iterations))
+        std_conv = float(np.std(convergence_iterations))
+        score = max(0.0, 100.0 * (1.0 - avg_conv / max(max_iterations, 1)))
+        conv_label = f"Convergence Speed ({len(convergence_iterations)} of {total_runs} converged)"
+        conv_annotation = f"Avg: {avg_conv:.1f} ± {std_conv:.1f} iter"
+    else:
+        score = 0.0
+        conv_label = "Convergence Speed (none converged)"
+        conv_annotation = "n/a"
+
+    rows = [
+        {
+            "row": f"Success Rate ({success_count}/{total_runs} runs)",
+            "segment": "Success/Fast",
+            "value": success_rate,
+            "annotation": f"{success_rate:.1f}%",
+        },
+        {
+            "row": f"Success Rate ({success_count}/{total_runs} runs)",
+            "segment": "Failure/Slow",
+            "value": failure_rate,
+            "annotation": f"{failure_rate:.1f}%",
+        },
+        {
+            "row": conv_label,
+            "segment": "Success/Fast",
+            "value": score,
+            "annotation": conv_annotation,
+        },
+        {
+            "row": conv_label,
+            "segment": "Failure/Slow",
+            "value": 100.0 - score,
+            "annotation": "",
+        },
+    ]
+    df = pl.DataFrame(rows)
+
+    color_scale = alt.Scale(
+        domain=["Success/Fast", "Failure/Slow"],
+        range=["#2ecc71", "#e74c3c"],
+    )
+
+    bars = (
+        alt.Chart(df)
+        .mark_bar(stroke="black", strokeWidth=0.5)
+        .encode(
+            x=alt.X(
+                "value:Q",
+                stack="zero",
+                title="Percentage / Score",
+                scale=alt.Scale(domain=[0, 100]),
+            ),
+            y=alt.Y("row:N", title=None, sort=None),
+            color=alt.Color("segment:N", scale=color_scale, title="Segment"),
+            tooltip=[
+                alt.Tooltip("row:N", title="Metric"),
+                alt.Tooltip("segment:N", title="Segment"),
+                alt.Tooltip("value:Q", title="Value", format=".1f"),
+                alt.Tooltip("annotation:N", title="Detail"),
+            ],
+        )
+    )
+
+    text_df = df.filter(pl.col("segment") == "Success/Fast").with_columns(
+        x_mid=pl.col("value") / 2.0
+    )
+    text = (
+        alt.Chart(text_df)
+        .mark_text(color="black", fontWeight="bold")
+        .encode(
+            x=alt.X("x_mid:Q"),
+            y=alt.Y("row:N", sort=None),
+            text="annotation:N",
+        )
+    )
+
+    return alt.layer(bars, text).properties(
+        title="Overall Performance Summary", height=180
+    )
+
+
 def _round_bin_edges(values: np.ndarray, max_bins: int = 30) -> np.ndarray:
     """Set histogram bin edges of multiples of 1, 2, 5 and a power of 10."""
     low, high = float(values.min()), float(values.max())
@@ -703,4 +901,142 @@ def build_mutation_depth_chart(depths: dict[str, list[int]]) -> alt.Chart:
             ],
         )
         .properties(height=320)
+    )
+
+
+# TODO consider adding back to the dashboard
+def build_suggested_labels_chart(
+    iteration_suggestions: list[list[str]],
+    id2label: dict[str, str],
+    unique_labels: list[str],
+    optimization_targets: list[str] | None,
+) -> alt.Chart:
+    rows: list[dict] = []
+    targets = set(optimization_targets or [])
+    for iter_idx, sugg_ids in enumerate(iteration_suggestions, start=1):
+        iter_labels = [id2label.get(sid, "<unknown>") for sid in sugg_ids]
+        counts = {label: iter_labels.count(label) for label in unique_labels}
+        for label, count in counts.items():
+            display = f"★ {label}" if label in targets else label
+            rows.append(
+                {
+                    "iteration": iter_idx,
+                    "label": label,
+                    "label_display": display,
+                    "count": count,
+                    "is_target": label in targets,
+                }
+            )
+
+    df = pl.DataFrame(rows)
+    if df.is_empty():
+        return (
+            alt.Chart(pl.DataFrame({"iteration": [], "count": []}))
+            .mark_bar()
+            .properties(title="Distribution of Suggested Labels", height=320)
+        )
+
+    chart = (
+        alt.Chart(df)
+        .mark_bar()
+        .encode(
+            x=alt.X("iteration:O", title="Iteration"),
+            y=alt.Y("count:Q", title="Suggested Labels (per iteration)", stack="zero"),
+            color=alt.Color("label_display:N", title="Labels"),
+            tooltip=[
+                alt.Tooltip("iteration:O", title="Iteration"),
+                alt.Tooltip("label_display:N", title="Label"),
+                alt.Tooltip("count:Q", title="Count"),
+            ],
+        )
+        .properties(title="Distribution of Suggested Labels", height=320)
+    )
+    return chart
+
+
+# TODO consider adding back to the dashboard
+def build_mean_metric_evolution_chart(
+    per_sim_metrics_total: list[list[float]],
+    best_run_metrics: list[float],
+    worst_run_metrics: list[float],
+    metric_name: str,
+) -> alt.LayerChart:
+    if not per_sim_metrics_total:
+        return alt.layer(
+            alt.Chart(pl.DataFrame({"x": [], "y": []})).mark_line()
+        ).properties(title=f"Model Performance Evolution ({metric_name})", height=320)
+
+    max_iter = max(len(m) for m in per_sim_metrics_total)
+    iterations = np.arange(1, max_iter + 1)
+
+    padded = np.array(
+        [list(m) + [np.nan] * (max_iter - len(m)) for m in per_sim_metrics_total],
+        dtype=float,
+    )
+    mean = np.nanmean(padded, axis=0)
+    std = np.nanstd(padded, axis=0)
+
+    summary_df = pl.DataFrame(
+        {
+            "iteration": iterations,
+            "mean": mean,
+            "low": mean - std,
+            "high": mean + std,
+        }
+    )
+
+    band = (
+        alt.Chart(summary_df)
+        .mark_area(opacity=0.3, color="#3498db")
+        .encode(x="iteration:Q", y="low:Q", y2="high:Q")
+    )
+    mean_line = (
+        alt.Chart(summary_df)
+        .mark_line(point=True, strokeWidth=3, color="#3498db")
+        .encode(
+            x=alt.X("iteration:Q", title="Iteration"),
+            y=alt.Y("mean:Q", title=metric_name),
+            tooltip=[
+                alt.Tooltip("iteration:Q", title="Iteration"),
+                alt.Tooltip("mean:Q", title="Mean", format=".4f"),
+                alt.Tooltip("low:Q", title="-1 SD", format=".4f"),
+                alt.Tooltip("high:Q", title="+1 SD", format=".4f"),
+            ],
+        )
+    )
+
+    overlay_rows: list[dict] = []
+    for it_idx, value in enumerate(best_run_metrics or [], start=1):
+        overlay_rows.append(
+            {"iteration": it_idx, "value": float(value), "run": "Best Run"}
+        )
+    for it_idx, value in enumerate(worst_run_metrics or [], start=1):
+        overlay_rows.append(
+            {"iteration": it_idx, "value": float(value), "run": "Worst Run"}
+        )
+    overlay_df = pl.DataFrame(overlay_rows)
+
+    overlay = (
+        alt.Chart(overlay_df)
+        .mark_line(strokeDash=[6, 4], point=True, opacity=0.7, strokeWidth=2)
+        .encode(
+            x="iteration:Q",
+            y=alt.Y("value:Q", title=metric_name),
+            color=alt.Color(
+                "run:N",
+                scale=alt.Scale(
+                    domain=["Best Run", "Worst Run"], range=["#2ecc71", "#e74c3c"]
+                ),
+                title="Run",
+            ),
+            tooltip=[
+                alt.Tooltip("iteration:Q", title="Iteration"),
+                alt.Tooltip("run:N", title="Run"),
+                alt.Tooltip("value:Q", title=metric_name, format=".4f"),
+            ],
+        )
+    )
+
+    return alt.layer(band, mean_line, overlay).properties(
+        title=f"Model Performance Evolution ({metric_name})", height=360
     )
