@@ -1,7 +1,9 @@
 from __future__ import annotations
 
+import base64
 from abc import ABC, abstractmethod
 from functools import cache
+from pathlib import Path
 from typing import ClassVar
 
 from biocentral_api import (
@@ -10,6 +12,7 @@ from biocentral_api import (
     ActiveLearningModelType,
     ActiveLearningScreeningCampaignConfig,
     ActiveLearningScreeningSimulationConfig,
+    ActiveLearningScreeningSimulationResult,
     ActiveLearningStoppingConfig,
     BiocentralAPI,
     SequenceData,
@@ -174,13 +177,35 @@ class ActiveLearningSimulator(ABC):
             "seed": seed,
         }
 
+    # TODO move to server
+    @staticmethod
+    def _save_final_model(
+        result: ActiveLearningScreeningSimulationResult, directory: Path
+    ) -> None:
+        """Save the files of the last round's model that the server returned."""
+        if result.final_model is None:
+            raise RuntimeError("The server returned no final model for the replicate")
+        directory.mkdir(parents=True, exist_ok=True)
+        for checkpoint in result.final_model.checkpoints:
+            # Base64 text, as JSON cannot carry bytes
+            (directory / checkpoint.name).write_bytes(
+                base64.b64decode(checkpoint.checkpoint)
+            )
+
     def run_replicate(
         self,
         model_type: ActiveLearningModelType,
         embedder_name: str,
         seed: int,
         show_progress: bool = True,
+        checkpoint_dir: Path | None = None,
     ) -> ActiveLearningSingleSimulationResult:
+        """Run one campaign replicate.
+
+        Args:
+            checkpoint_dir: Where to save the last round's model, if given. Not for the
+                random baseline, which has no model.
+        """
         al_campaign_config = self._campaign_config(embedder_name, model_type, seed)
         al_simulation_config = self.get_simulation_config()
         task = self._submit(al_campaign_config, al_simulation_config)
@@ -198,6 +223,8 @@ class ActiveLearningSimulator(ABC):
         )
         if result is None:
             raise RuntimeError("Simulation failed")
+        if checkpoint_dir is not None:
+            self._save_final_model(result, checkpoint_dir)
 
         return self.result_cls(
             dataset_id=self.base_config.dataset_id,
