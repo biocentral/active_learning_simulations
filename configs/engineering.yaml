@@ -1,4 +1,4 @@
-# Engineering grid, as run for simulation_2026-11-05_results. Fields: biocentral_al_sim.settings.EngineeringGrid
+# Engineering grid. Fields: biocentral_al_sim.settings.EngineeringGrid
 datasets:
   - combingym_sacas9    #   1_296 variants
   - combingym_mtagbfp2  #   8_192 variants
@@ -17,10 +17,12 @@ embedders:
   - prott5
 model_types: [RANDOM, GAUSSIAN_PROCESS, FNN_MCD]
 throughputs:
-  # "low"
-  - {n_start: 10, n_suggestions_per_round: 5, n_rounds: 8}
-  # "high"
-  - {n_start: 96, n_suggestions_per_round: 48, n_rounds: 8}
+  # "low" (50 total samples, matching our wetlab campaign)
+  - {n_start: 10, n_suggestions_per_round: 10, n_rounds: 4}
+  # "mid" (192 total samples)
+  - {n_start: 48, n_suggestions_per_round: 24, n_rounds: 6}
+  # "high" (576 total samples)
+  - {n_start: 96, n_suggestions_per_round: 96, n_rounds: 6}
 n_replicates: 3
 delta_embeddings: [false, true]
 mutation_generation_strategies:
