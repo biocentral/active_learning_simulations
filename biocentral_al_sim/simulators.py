@@ -12,6 +12,7 @@ from biocentral_api import (
     ActiveLearningScreeningSimulationConfig,
     ActiveLearningStoppingConfig,
     BiocentralAPI,
+    ScheduledStrategy,
     SequenceData,
 )
 
@@ -22,7 +23,11 @@ from .results import (
     ActiveLearningScreeningSingleSimulationResult,
     ActiveLearningSingleSimulationResult,
 )
-from .settings import ActiveLearningFixedBaseConfig, CampaignSettings
+from .settings import (
+    ActiveLearningFixedBaseConfig,
+    CampaignSettings,
+    SampleFromPool,
+)
 from .splits import ALSimulatorSplit, design_space
 
 
@@ -265,25 +270,27 @@ class ActiveLearningEngineeringSimulator(ActiveLearningSimulator):
     result_cls = ActiveLearningEngineeringSingleSimulationResult
 
     def get_simulation_config(self) -> ActiveLearningEngineeringSimulationConfig:
-        settings = self.base_config.settings
+        strategy = self.base_config.settings.mutation_generation_strategy
         return ActiveLearningEngineeringSimulationConfig(
             **self._simulation_config_fields(),
-            n_candidates_per_iteration=settings.n_candidates_per_iteration,
-            generate_candidates=settings.generate_candidates,
-            n_substitutions=settings.n_substitutions,
+            n_candidates_per_iteration=strategy.n_candidates_per_iteration,
+            mutation_generation_strategies=[
+                ScheduledStrategy(from_round=1, strategy=strategy.server_strategy())
+            ],
         )
 
     def _campaign_config(
         self, embedder_name: str, model_type: ActiveLearningModelType, seed: int
     ) -> ActiveLearningEngineeringCampaignConfig:
         settings = self.base_config.settings
+        strategy = settings.mutation_generation_strategy
         reference = self.base_config.dataset_id.reference_sequence()
         return ActiveLearningEngineeringCampaignConfig(
             **self._campaign_config_fields(embedder_name, model_type, seed),
             wildtype_sequence=reference,
             allowed_substitutions=(
                 design_space(self.base_config.simulation_data, reference)
-                if settings.generate_candidates
+                if not isinstance(strategy, SampleFromPool)
                 else None
             ),
             use_delta_embeddings=settings.use_delta_embeddings,

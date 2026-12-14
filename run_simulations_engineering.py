@@ -46,6 +46,7 @@ from biocentral_al_sim.settings import (
     EngineeringCampaignSettings,
     EngineeringGrid,
     MutationGenerationStrategy,
+    SampleAroundMeasured,
     load_grid,
 )
 from biocentral_al_sim.simulators import (
@@ -99,7 +100,7 @@ def engineering_settings(
     return EngineeringCampaignSettings(
         **settings.model_dump(),
         use_delta_embeddings=use_delta_embeddings,
-        **strategy.settings_fields(),
+        mutation_generation_strategy=strategy,
     )
 
 
@@ -137,9 +138,12 @@ def result_file_name(
 ) -> str:
     """Name of an experiment's result file."""
     delta = "_delta" if settings.use_delta_embeddings else ""
+    strategy = settings.mutation_generation_strategy
     # The fingerprint already separates the arms; the tag is so a directory listing reads
     generated = (
-        f"_gen{settings.n_substitutions}" if settings.generate_candidates else ""
+        f"_gen{strategy.n_substitutions}"
+        if isinstance(strategy, SampleAroundMeasured)
+        else ""
     )
     return (
         f"al_eng_{dataset_id.name}_{embedder_name.replace('/', '-')}"

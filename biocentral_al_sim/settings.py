@@ -3,14 +3,19 @@ from __future__ import annotations
 import hashlib
 from enum import Enum
 from pathlib import Path
-from typing import Annotated, ClassVar, Literal
+from typing import Annotated, Literal
 
 import yaml
 from biocentral_api import (
     ActiveLearningModelType,
     ActiveLearningOptimizationMode,
     CommonEmbedder,
+    DrawFromPool,
+    FixedDepth,
+    MutateBestMeasured,
     SequenceData,
+    Strategy,
+    SubstitutionDepth,
 )
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
@@ -85,21 +90,12 @@ class EngineeringCampaignSettings(CampaignSettings):
     # Catch config typos
     model_config = ConfigDict(extra="forbid")
 
-    n_candidates_per_iteration: int = Field(
-        default=1000, description="Unlabelled landscape variants scored per round"
-    )
     use_delta_embeddings: bool = Field(
         default=False,
         description="Subtract the wildtype embedding from each variant's (PLM embedders only)",
     )
-    generate_candidates: bool = Field(
-        default=False,
-        description="Build each round's candidates by mutating the variants measured so far, "
-        "restricted to the landscape's own design space",
-    )
-    n_substitutions: int = Field(
-        default=1,
-        description="Substitutions each generated candidate carries against its base sequence",
+    mutation_generation_strategy: MutationGenerationStrategy = Field(
+        description="How each round's candidates are chosen"
     )
 
 
@@ -142,17 +138,9 @@ class MutationGenerationStrategyBase(BaseModel):
 
     model_config = ConfigDict(extra="forbid")
 
-    # TOOD get rid of this workaround as soon as possible when restructuring mutation generation on server
-    generate_candidates: ClassVar[bool] = False
     n_candidates_per_iteration: int = Field(
         default=1000, ge=1, description="Unlabelled variants scored per round"
     )
-
-    def settings_fields(self) -> dict:
-        """Fields of `EngineeringCampaignSettings` that realize this strategy."""
-        return self.model_dump(exclude={"kind"}) | {
-            "generate_candidates": self.generate_candidates
-        }
 
 
 class SampleFromPool(MutationGenerationStrategyBase):
@@ -160,19 +148,30 @@ class SampleFromPool(MutationGenerationStrategyBase):
 
     kind: Literal["sample_from_pool"] = "sample_from_pool"
 
+    def server_strategy(self) -> Strategy:
+        return Strategy(DrawFromPool())
+
 
 # TODO make this more expressive
 class SampleAroundMeasured(MutationGenerationStrategyBase):
     """Randomly add `n_substitutions` to already revealed sequences"""
 
     kind: Literal["sample_around_measured"] = "sample_around_measured"
-    generate_candidates: ClassVar[bool] = True
     n_substitutions: int = Field(
         default=1,
         ge=1,
         description="Substitutions each candidate carries against the sequence it is "
         "generated from",
     )
+
+    def server_strategy(self) -> Strategy:
+        return Strategy(
+            MutateBestMeasured(
+                substitution_depth=SubstitutionDepth(
+                    FixedDepth(depth=self.n_substitutions)
+                )
+            )
+        )
 
 
 MutationGenerationStrategy = Annotated[
