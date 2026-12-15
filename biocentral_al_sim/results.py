@@ -2,8 +2,9 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
-from typing import ClassVar
+from typing import Annotated, Any, Literal
 
+import polars as pl
 from biocentral_api import (
     ActiveLearningEngineeringCampaignConfig,
     ActiveLearningEngineeringSimulationConfig,
@@ -14,37 +15,115 @@ from biocentral_api import (
     ActiveLearningScreeningSimulationResult,
     SequenceData,
 )
-from pydantic import BaseModel
+from pydantic import BaseModel, Discriminator, Tag, TypeAdapter
 
 from .datasets import ALSimulatorDataset
 from .splits import ALSimulatorSplit
 
+# The server's simulation config requires at least three pool sequences, but the pool is
+# not saved with a result.
+PLACEHOLDER_POOL = [
+    SequenceData(seq_id="Dummy1", seq="MDUMMY").model_dump(),
+    SequenceData(seq_id="Dummy2", seq="ADUMMY").model_dump(),
+    SequenceData(seq_id="Dummy3", seq="GDUMMY").model_dump(),
+]
+# `prediction` is a string because discrete targets predict class labels
+SCORE_SCHEMA = {
+    "iteration": pl.Int32,
+    "entity_id": pl.String,
+    "prediction": pl.String,
+    "uncertainty": pl.Float64,
+    "score": pl.Float64,
+}
 
-class ActiveLearningSingleSimulationResult:
-    """One simulated campaign; subclassed per campaign type."""
 
-    # Saved with the result, so loading can pick the subclass and its config types back
-    path: ClassVar[str]
-    campaign_config_cls: ClassVar[type[BaseModel]]
-    simulation_config_cls: ClassVar[type[BaseModel]]
+def replicate_path(directory: Path, seed: int) -> Path:
+    """Metadata file of the replicate run on `seed`, which exists once the replicate is saved."""
+    return directory / f"seed{seed}.json"
 
-    def __init__(
-        self,
-        dataset_id: ALSimulatorDataset,
-        al_campaign_config: ActiveLearningScreeningCampaignConfig
-        | ActiveLearningEngineeringCampaignConfig,
-        al_simulation_config: ActiveLearningScreeningSimulationConfig
-        | ActiveLearningEngineeringSimulationConfig,
-        simulation_result: ActiveLearningScreeningSimulationResult,
-        split_id: ALSimulatorSplit = ALSimulatorSplit.FULL_POOL,
-        commits: dict[str, str | None] | None = None,
-    ):
-        self.dataset_id = dataset_id
-        self.al_campaign_config = al_campaign_config
-        self.al_simulation_config = al_simulation_config
-        self.simulation_result = simulation_result
-        self.split_id = split_id
-        self.commits = commits
+
+class ActiveLearningSingleSimulationResult(BaseModel):
+    """One simulated campaign; subclassed per campaign type.
+
+    An experiment's replicates are saved in one directory, each as `seed<N>.json` and
+    `seed<N>.parquet`, see `save`.
+    """
+
+    dataset_id: ALSimulatorDataset
+    # Results written before splits existed are all full-pool runs
+    split_id: ALSimulatorSplit = ALSimulatorSplit.FULL_POOL
+    al_campaign_config: (
+        ActiveLearningScreeningCampaignConfig | ActiveLearningEngineeringCampaignConfig
+    )
+    al_simulation_config: (
+        ActiveLearningScreeningSimulationConfig
+        | ActiveLearningEngineeringSimulationConfig
+    )
+    simulation_result: ActiveLearningScreeningSimulationResult
+    # Results written before commits were recorded have none
+    commits: dict[str, str | None] | None = None
+
+    def save(self, directory: Path) -> None:
+        """Save the replicate in `directory`.
+
+        The per-candidate scores make up nearly all of a result's size, so they go to
+        Parquet and everything else to JSON. Both files are written atomically, the JSON
+        last: it exists only for a complete replicate.
+        """
+        seed = self.al_campaign_config.seed
+        directory.mkdir(parents=True, exist_ok=True)
+        scores = pl.DataFrame(
+            [
+                (r.iteration, s.entity_id, s.prediction, s.uncertainty, s.score)
+                for r in self.simulation_result.iteration_results or []
+                for s in r.results
+            ],
+            schema=SCORE_SCHEMA,
+            orient="row",
+        )
+        metadata = self.model_dump_json(
+            exclude={
+                # The pool would make every replicate as large as the dataset
+                "al_simulation_config": {"simulation_data"},
+                "simulation_result": {
+                    # The final model is saved next to the results, so it need not make them larger
+                    "final_model": True,
+                    "iteration_results": {"__all__": {"results"}},
+                },
+            }
+        )
+        parquet_path = directory / f"seed{seed}.parquet"
+        parquet_tmp = parquet_path.with_name(parquet_path.name + ".tmp")
+        scores.write_parquet(parquet_tmp)
+        parquet_tmp.replace(parquet_path)
+        json_path = replicate_path(directory, seed)
+        json_tmp = json_path.with_name(json_path.name + ".tmp")
+        json_tmp.write_text(metadata)
+        json_tmp.replace(json_path)
+
+    @classmethod
+    def load(
+        cls, directory: Path, seed: int, scores: bool = True
+    ) -> ActiveLearningSingleSimulationResult:
+        """Load the replicate run on `seed` from `directory`, as its saved subclass.
+
+        Args:
+            scores: Whether to read the per-candidate scores. Without them, every round's
+                `results` is empty, which suffices to read a replicate's configuration.
+        """
+        data = json.loads(replicate_path(directory, seed).read_text())
+        data["al_simulation_config"]["simulation_data"] = PLACEHOLDER_POOL
+        by_round = (
+            pl.read_parquet(directory / f"seed{seed}.parquet").partition_by(
+                "iteration", as_dict=True, include_key=False, maintain_order=True
+            )
+            if scores
+            else {}
+        )
+        for iteration in data["simulation_result"].get("iteration_results") or []:
+            rows = by_round.get((iteration["iteration"],))
+            iteration["results"] = [] if rows is None else rows.to_dicts()
+        return SINGLE_SIMULATION_RESULT.validate_python(data)
 
     def get_total_number_of_suggestions(self):
         return sum(
@@ -52,53 +131,6 @@ class ActiveLearningSingleSimulationResult:
                 len(it_res.suggestions)
                 for it_res in self.simulation_result.iteration_results
             ]
-        )
-
-    def model_dump_json(self):
-        """Serialize to JSON string"""
-        return json.dumps(
-            {
-                "dataset_id": self.dataset_id.value,
-                "split_id": self.split_id.value,
-                "path": self.path,
-                "al_campaign_config": json.loads(
-                    self.al_campaign_config.model_dump_json()
-                ),
-                "al_simulation_config": json.loads(
-                    self.al_simulation_config.model_dump_json()
-                ),
-                "simulation_result": json.loads(
-                    self.simulation_result.model_dump_json()
-                ),
-                "commits": self.commits,
-            }
-        )
-
-    @classmethod
-    def model_validate_json(cls, json_str: str) -> ActiveLearningSingleSimulationResult:
-        """Create an instance of the subclass the JSON string was saved from"""
-        data = json.loads(json_str)
-        # Results written before engineering simulations existed are all screening runs.
-        result_cls = SINGLE_SIMULATION_RESULTS[
-            data.get("path", ActiveLearningScreeningSingleSimulationResult.path)
-        ]
-        return result_cls(
-            dataset_id=ALSimulatorDataset(data["dataset_id"]),
-            # Results written before splits existed have no split_id; they are all full-pool runs.
-            split_id=ALSimulatorSplit(
-                data.get("split_id", ALSimulatorSplit.FULL_POOL.value)
-            ),
-            al_campaign_config=result_cls.campaign_config_cls.model_validate_json(
-                json.dumps(data["al_campaign_config"])
-            ),
-            al_simulation_config=result_cls.simulation_config_cls.model_validate_json(
-                json.dumps(data["al_simulation_config"])
-            ),
-            simulation_result=ActiveLearningScreeningSimulationResult.model_validate_json(
-                json.dumps(data["simulation_result"])
-            ),
-            # Results written before commits were recorded have none
-            commits=data.get("commits"),
         )
 
     def is_success(self):
@@ -149,26 +181,35 @@ class ActiveLearningSingleSimulationResult:
 class ActiveLearningScreeningSingleSimulationResult(
     ActiveLearningSingleSimulationResult
 ):
-    path = "screening"
-    campaign_config_cls = ActiveLearningScreeningCampaignConfig
-    simulation_config_cls = ActiveLearningScreeningSimulationConfig
+    path: Literal["screening"] = "screening"
+    al_campaign_config: ActiveLearningScreeningCampaignConfig
+    al_simulation_config: ActiveLearningScreeningSimulationConfig
 
 
 class ActiveLearningEngineeringSingleSimulationResult(
     ActiveLearningSingleSimulationResult
 ):
-    path = "engineering"
-    campaign_config_cls = ActiveLearningEngineeringCampaignConfig
-    simulation_config_cls = ActiveLearningEngineeringSimulationConfig
+    path: Literal["engineering"] = "engineering"
+    al_campaign_config: ActiveLearningEngineeringCampaignConfig
+    al_simulation_config: ActiveLearningEngineeringSimulationConfig
 
 
-SINGLE_SIMULATION_RESULTS = {
-    result_cls.path: result_cls
-    for result_cls in (
-        ActiveLearningScreeningSingleSimulationResult,
-        ActiveLearningEngineeringSingleSimulationResult,
-    )
-}
+def _result_kind(value: Any) -> str:
+    """Campaign type of a result given as saved data or as an instance."""
+    # Results written before engineering simulations existed are all screening runs
+    return value.get("path", "screening") if isinstance(value, dict) else value.path
+
+
+# Loading picks the subclass by `path`, which also gives it the matching config types
+SINGLE_SIMULATION_RESULT = TypeAdapter(
+    Annotated[
+        Annotated[ActiveLearningScreeningSingleSimulationResult, Tag("screening")]
+        | Annotated[
+            ActiveLearningEngineeringSingleSimulationResult, Tag("engineering")
+        ],
+        Discriminator(_result_kind),
+    ]
+)
 
 
 class ActiveLearningMultipleSimulationResult:
@@ -201,18 +242,17 @@ class ActiveLearningMultipleSimulationResult:
             ), "Potential hits must be the same"
 
     @classmethod
-    def from_json(cls, path: Path) -> ActiveLearningMultipleSimulationResult:
-        """Load simulation results from JSON file"""
-        with open(path, "r") as f:
-            json_results = json.load(f)
-            # Convert dict to JSON string first, then validate
-            results = [
-                ActiveLearningSingleSimulationResult.model_validate_json(
-                    json.dumps(res)
-                )
-                for res in json_results
+    def from_directory(cls, directory: Path) -> ActiveLearningMultipleSimulationResult:
+        """Load the replicates saved in `directory`, in order of their seeds."""
+        seeds = sorted(
+            int(path.stem.removeprefix("seed")) for path in directory.glob("seed*.json")
+        )
+        return cls(
+            [
+                ActiveLearningSingleSimulationResult.load(directory, seed)
+                for seed in seeds
             ]
-            return cls(results)
+        )
 
     def dataset_id(self) -> ALSimulatorDataset:
         return self.simulation_results[0].dataset_id
@@ -301,34 +341,6 @@ class ActiveLearningMultipleSimulationResult:
                 first.al_campaign_config.discrete_targets if is_discrete else None
             ),
         }
-
-    def save(self, path: Path):
-        """Save simulation results to JSON file, atomically so an interrupted save leaves no file"""
-        json_results = []
-        for result in self.simulation_results:
-            # Parse the result into dict structure
-            result_dict = json.loads(result.model_dump_json())
-
-            # Remove simulation_data from al_simulation_config to reduce file size
-            if (
-                "al_simulation_config" in result_dict
-                and "simulation_data" in result_dict["al_simulation_config"]
-            ):
-                result_dict["al_simulation_config"]["simulation_data"] = [
-                    SequenceData(seq_id="Dummy1", seq="MDUMMY").model_dump(),
-                    SequenceData(seq_id="Dummy2", seq="ADUMMY").model_dump(),
-                    SequenceData(seq_id="Dummy3", seq="GDUMMY").model_dump(),
-                ]
-
-            # The final model is saved next to the results, so it need not make them larger
-            result_dict["simulation_result"].pop("final_model", None)
-
-            json_results.append(result_dict)
-
-        tmp_path = path.with_name(path.name + ".tmp")
-        with open(tmp_path, "w") as f:
-            json.dump(json_results, f, indent=4)
-        tmp_path.replace(path)
 
 
 class ActiveLearningSimulationComparer:

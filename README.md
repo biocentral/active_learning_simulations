@@ -19,7 +19,13 @@ Embedding, training and simulation run on a **local**
 checkout, dockerized, run separately; the hosted server reports 1.2.1 and is rejected by
 `wait_until_healthy()`. Run from the repo root, except `dataset_preprocessor.py` and the compile scripts,
 which run from their own directory. Results are reused, not recomputed, so runs are resumable — delete a
-file to force a rerun.
+replicate's files to force a rerun.
+
+Each experiment is a directory in `simulation_<version>_results/`. A replicate is saved as soon as it
+finishes, as `seed<N>.json` (settings, metrics, per-round summaries) plus `seed<N>.parquet` (every round's
+predictions and scores). The JSON is written last, so a replicate without one is incomplete and reruns. To
+reload one experiment's configuration for inference, call
+`ActiveLearningSingleSimulationResult.load(directory, seed, scores=False)`.
 
 ## Datasets
 **Screening** — pools of unrelated sequences, i.e. the grid: `MELTOME_MAXIMIZE`/`MELTOME_MINIMIZE`
