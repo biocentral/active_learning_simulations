@@ -4,7 +4,7 @@ from statistics import NormalDist
 
 import numpy as np
 import polars as pl
-from biocentral_api import ActiveLearningOptimizationMode
+from biocentral_api import ActiveLearningOptimizationMode, DrawFromPool
 from biotrainer_core.input_files import read_FASTA
 
 from .dashboard_models import (
@@ -30,7 +30,12 @@ def campaign_setup(ssr: ActiveLearningSingleSimulationResult) -> DashboardCampai
     config = ssr.al_simulation_config
     stopping = config.stopping_config
     engineering = isinstance(ssr, ActiveLearningEngineeringSingleSimulationResult)
-    generate_candidates = engineering and config.generate_candidates
+    strategy = (
+        config.mutation_generation_strategies[0].strategy.actual_instance
+        if engineering
+        else None
+    )
+    generate_candidates = engineering and not isinstance(strategy, DrawFromPool)
     return DashboardCampaignSetup(
         n_start=len(config.start_ids) if config.start_ids else config.n_start,
         n_suggestions_per_iteration=config.n_suggestions_per_iteration,
@@ -40,7 +45,14 @@ def campaign_setup(ssr: ActiveLearningSingleSimulationResult) -> DashboardCampai
         max_consecutive_failures=stopping.max_consecutive_failures,
         hit_percentile=config.hit_percentile,
         generate_candidates=generate_candidates,
-        n_substitutions=config.n_substitutions if generate_candidates else None,
+        n_substitutions=(
+            strategy.substitution_depth.actual_instance.depth
+            if generate_candidates
+            else None
+        ),
+        n_candidates_per_iteration=(
+            config.n_candidates_per_iteration if engineering else None
+        ),
         use_delta_embeddings=engineering
         and ssr.al_campaign_config.use_delta_embeddings,
     )

@@ -8,40 +8,47 @@ import sys
 import tempfile
 from pathlib import Path
 
-from biocentral_api import CommonEmbedder
+from biocentral_api import ActiveLearningModelType, CommonEmbedder
 
 import run_simulations_engineering as grid
 from biocentral_al_sim.datasets import ALSimulatorDataset
 from biocentral_al_sim.results import ActiveLearningMultipleSimulationResult
-from biocentral_al_sim.settings import CampaignSettings
+from biocentral_al_sim.settings import (
+    CampaignSettings,
+    SampleAroundMeasured,
+    SampleFromPool,
+)
 
 logger = logging.getLogger("smoke_test_engineering")
 
 SMOKE = CampaignSettings(
-    short_name="smoke",
     n_start=10,
     n_suggestions_per_iteration=5,
     n_iterations=2,
     n_replicates=1,
 )
-EMBEDDERS = [CommonEmbedder.ONE_HOT_ENCODING.value, CommonEmbedder.ESM2_8M.value]
-N_CANDIDATES = 100
+EMBEDDERS = [CommonEmbedder.ONE_HOT_ENCODING, CommonEmbedder.ESM2_8M]
+STRATEGIES = [
+    SampleFromPool(n_candidates_per_iteration=100),
+    SampleAroundMeasured(n_candidates_per_iteration=100),
+]
 
 
 def run(results_dir: Path, jobs: int) -> int:
-    # main() reads these module globals at call time.
-    grid.EMBEDDERS = EMBEDDERS
+    # main() reads this module global at call time.
     grid.RESULTS_DIR = results_dir
     variants = [
-        grid.engineering_settings(SMOKE, delta, generated, 1).model_copy(
-            update={"n_candidates_per_iteration": N_CANDIDATES}
-        )
+        grid.engineering_settings(SMOKE, delta, strategy)
         for delta in (False, True)
-        for generated in (False, True)
+        for strategy in STRATEGIES
     ]
 
     status = grid.main(
-        variants, datasets=[ALSimulatorDataset.COMBINGYM_SACAS9], jobs=jobs
+        variants,
+        datasets=[ALSimulatorDataset.COMBINGYM_SACAS9],
+        embedders=EMBEDDERS,
+        model_types=list(ActiveLearningModelType),
+        jobs=jobs,
     )
 
     files = sorted(results_dir.glob("al_eng_*.json"))

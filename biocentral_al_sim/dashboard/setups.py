@@ -9,7 +9,6 @@ import streamlit as st
 from biocentral_api import CommonEmbedder
 
 from ..dashboard_models import DashboardCampaignSetup, DashboardExperimentData
-from ..settings import THROUGHPUTS
 
 ENCODER_LABELS = {
     CommonEmbedder.RANDOM_EMBEDDER.value: "random",
@@ -35,23 +34,11 @@ def describe_candidate_source(setup: DashboardCampaignSetup) -> str:
 
 
 def describe_throughput(setup: DashboardCampaignSetup) -> str:
-    """Shape of the campaign, led by the name of the throughput preset it follows."""
-    shape = (
+    """Budget of the campaign: starting set + rounds × variants per round."""
+    return (
         f"{setup.n_start} + {setup.n_max_iterations} × "
         f"{setup.n_suggestions_per_iteration}"
     )
-    for preset in THROUGHPUTS.values():
-        if (
-            preset.n_start,
-            preset.n_iterations,
-            preset.n_suggestions_per_iteration,
-        ) == (
-            setup.n_start,
-            setup.n_max_iterations,
-            setup.n_suggestions_per_iteration,
-        ):
-            return f"{preset.short_name} ({shape})"
-    return shape
 
 
 ABLATIONS: dict[str, Callable[[DashboardCampaignSetup], bool]] = {
@@ -91,6 +78,11 @@ DIMENSIONS: dict[str, Dimension] = {
         lambda exp: exp.setup.n_substitutions or 0,
         help="Pool: random unseen variants of the landscape. Generated: mutants of the "
         "variants measured so far.",
+    ),
+    "Candidates per round": Dimension(
+        lambda exp: str(exp.setup.n_candidates_per_iteration or "n/a"),
+        lambda exp: exp.setup.n_candidates_per_iteration or 0,
+        help="Unlabelled variants scored each round",
     ),
     "Delta embeddings": Dimension(
         lambda exp: "On" if exp.setup.use_delta_embeddings else "Off",

@@ -12,6 +12,7 @@ from biocentral_api import (
     ActiveLearningScreeningSimulationConfig,
     ActiveLearningStoppingConfig,
     BiocentralAPI,
+    ScheduledStrategy,
     SequenceData,
 )
 
@@ -22,12 +23,17 @@ from .results import (
     ActiveLearningScreeningSingleSimulationResult,
     ActiveLearningSingleSimulationResult,
 )
-from .settings import ActiveLearningFixedBaseConfig
+from .settings import (
+    ActiveLearningFixedBaseConfig,
+    CampaignSettings,
+    SampleFromPool,
+)
 from .splits import ALSimulatorSplit, design_space
 
 
 def get_simulator(
     dataset_id: ALSimulatorDataset,
+    settings: CampaignSettings,
     split_id: ALSimulatorSplit = ALSimulatorSplit.FULL_POOL,
 ) -> ActiveLearningScreeningSimulator:
     simulation_data = dataset_id.pool()
@@ -43,6 +49,7 @@ def get_simulator(
         simulation_data=simulation_data,
         split_id=split_id,
         start_ids=start_ids,
+        settings=settings,
         optimization_mode=definition.optimization_mode,
         target_lb=definition.target_lb,
         target_ub=definition.target_ub,
@@ -189,7 +196,7 @@ class ActiveLearningSimulator(ABC):
             (
                 (
                     f"{self.base_config.dataset_id.name}/{embedder_name}/{model_type.value}"
-                    f"/{self.base_config.settings.short_name}/seed{seed}"
+                    f"/{self.base_config.settings.regime}/seed{seed}"
                 ),
                 task.timing,
             )
@@ -263,25 +270,27 @@ class ActiveLearningEngineeringSimulator(ActiveLearningSimulator):
     result_cls = ActiveLearningEngineeringSingleSimulationResult
 
     def get_simulation_config(self) -> ActiveLearningEngineeringSimulationConfig:
-        settings = self.base_config.settings
+        strategy = self.base_config.settings.mutation_generation_strategy
         return ActiveLearningEngineeringSimulationConfig(
             **self._simulation_config_fields(),
-            n_candidates_per_iteration=settings.n_candidates_per_iteration,
-            generate_candidates=settings.generate_candidates,
-            n_substitutions=settings.n_substitutions,
+            n_candidates_per_iteration=strategy.n_candidates_per_iteration,
+            mutation_generation_strategies=[
+                ScheduledStrategy(from_round=1, strategy=strategy.server_strategy())
+            ],
         )
 
     def _campaign_config(
         self, embedder_name: str, model_type: ActiveLearningModelType, seed: int
     ) -> ActiveLearningEngineeringCampaignConfig:
         settings = self.base_config.settings
+        strategy = settings.mutation_generation_strategy
         reference = self.base_config.dataset_id.reference_sequence()
         return ActiveLearningEngineeringCampaignConfig(
             **self._campaign_config_fields(embedder_name, model_type, seed),
             wildtype_sequence=reference,
             allowed_substitutions=(
                 design_space(self.base_config.simulation_data, reference)
-                if settings.generate_candidates
+                if not isinstance(strategy, SampleFromPool)
                 else None
             ),
             use_delta_embeddings=settings.use_delta_embeddings,
